@@ -197,6 +197,8 @@ public sealed class KeyTable
             _t1 = [];
             _used1 = 0;
             _rehashIndex = -1;
+            // Deletions that happened mid-rehash could not trigger a shrink; re-check now.
+            ShrinkIfNeeded();
             return false;
         }
 
@@ -206,6 +208,7 @@ public sealed class KeyTable
     /// <summary>Rehash in 100-bucket steps until the time budget is spent (called from the server tick).</summary>
     public void RehashFor(TimeSpan budget)
     {
+        if (!IsRehashing) ShrinkIfNeeded(); // like Redis' cron-driven tryResizeHashTables
         if (!IsRehashing) return;
         long deadline = Environment.TickCount64 + (long)budget.TotalMilliseconds;
         while (RehashStep(100) && Environment.TickCount64 < deadline) { }

@@ -19,9 +19,24 @@ public class KeyTableTests
 
         for (int i = 0; i < 9_990; i++) Assert.NotNull(t.Remove(K(i)));
         Assert.Equal(10, t.Count);
-        while (t.RehashStep(1000)) { }
+        while (t.IsRehashing) t.RehashStep(1000);
         Assert.True(t.BucketCount <= 64, $"table did not shrink: {t.BucketCount}");
         for (int i = 9_990; i < 10_000; i++) Assert.NotNull(t.Find(K(i)));
+    }
+
+    [Fact]
+    public void Shrink_is_not_lost_when_deletes_finish_during_a_rehash()
+    {
+        // Regression: deletes while a rehash is running cannot start a shrink. Repeat with many random
+        // hash seeds' worth of key sets to make the interleaving likely.
+        for (int round = 0; round < 50; round++)
+        {
+            var t = new KeyTable();
+            for (int i = 0; i < 3000; i++) t.Add(E(i + round * 3000));
+            for (int i = 0; i < 2995; i++) t.Remove(K(i + round * 3000));
+            for (int tick = 0; tick < 100; tick++) t.RehashFor(TimeSpan.FromMilliseconds(1));
+            Assert.True(t.BucketCount <= 64, $"round {round}: {t.BucketCount} buckets for {t.Count} keys");
+        }
     }
 
     [Fact]
