@@ -32,19 +32,17 @@ jobs:
           --report-trx --results-directory ${{ github.workspace }}/TestResults
       - name: Coverage report
         if: always()
-        uses: irongut/CodeCoverageSummary@v1.3.0
+        uses: danielpalme/ReportGenerator-GitHub-Action@5
         with:
-          filename: TestResults/*.cobertura.xml
-          format: markdown
-          output: both
-          thresholds: '60 80'
+          reports: TestResults/*.cobertura.xml
+          targetdir: TestResults/coverage-report
+          reporttypes: HtmlInline;MarkdownSummaryGithub;Badges
+          assemblyfilters: '-RedisClone.Tests;-RedisClone.Benchmarks'
       - name: Publish coverage summary
         if: always()
-        run: test -f code-coverage-results.md && cat code-coverage-results.md >> "$GITHUB_STEP_SUMMARY" || true
+        run: test -f TestResults/coverage-report/SummaryGithub.md && cat TestResults/coverage-report/SummaryGithub.md >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: test-results
-          path: |
-            TestResults
-            code-coverage-results.md
+          path: TestResults
