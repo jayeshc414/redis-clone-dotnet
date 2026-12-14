@@ -51,7 +51,7 @@ public sealed class SnapshotCapture
 /// <summary>
 /// One key's value, flattened so the live data structure no longer references it. <see cref="Value"/> is
 /// byte[] (string), null (integer string, in <see cref="Integer"/>), byte[][] (list/set),
-/// KeyValuePair[] (hash) or (member, score)[] (sorted set, in rank order).
+/// KeyValuePair[] (hash), (member, score)[] (sorted set, in rank order) or a RedisStream copy.
 /// </summary>
 public readonly struct CapturedEntry
 {
@@ -88,6 +88,10 @@ public readonly struct CapturedEntry
                 for (var n = z.List.First; n is not null; n = n.Next) arr[i++] = (n.Member, n.Score);
                 return new CapturedEntry { Key = e.Key, ExpiresAt = exp, Type = RedisType.SortedSet, Value = arr };
             }
+
+            case RedisStream stream:
+                // Entries are immutable and shared; group state is copied.
+                return new CapturedEntry { Key = e.Key, ExpiresAt = exp, Type = RedisType.Stream, Value = stream.Clone() };
 
             default:
                 throw new InvalidOperationException($"cannot persist {e.Value.GetType().Name}");

@@ -33,6 +33,7 @@ public static class SnapshotFormat
     public const byte TypeHash = 3;
     public const byte TypeSet = 4;
     public const byte TypeSortedSet = 5;
+    public const byte TypeStream = 6;
 }
 
 /// <summary>Streams a <see cref="SnapshotCapture"/> to disk, computing the CRC as it goes.</summary>
@@ -132,7 +133,61 @@ public sealed class SnapshotWriter : IDisposable
                 }
 
                 break;
+            case RedisType.Stream:
+                WriteByte(SnapshotFormat.TypeStream);
+                WriteString(e.Key);
+                WriteStream((RedisStream)e.Value!);
+                break;
         }
+    }
+
+    /// <summary>
+    /// entries (id, field/value pairs), then last-id, max-deleted-id, entries-added, then each group with its
+    /// consumers and pending entries (owner by name): everything XINFO STREAM FULL can show.
+    /// </summary>
+    private void WriteStream(RedisStream s)
+    {
+        WriteVarint((ulong)s.Length);
+        foreach (var entry in s.Log.All())
+        {
+            WriteId(entry.Id);
+            WriteVarint((ulong)entry.Fields.Length);
+            foreach (var f in entry.Fields) WriteString(f);
+        }
+
+        WriteId(s.LastId);
+        WriteId(s.MaxDeletedId);
+        WriteVarint((ulong)s.EntriesAdded);
+        WriteVarint((ulong)s.Groups.Count);
+        foreach (var g in s.Groups)
+        {
+            WriteString(g.Name);
+            WriteId(g.LastDelivered);
+            WriteVarint(ZigZag(g.EntriesRead));
+            WriteVarint((ulong)g.Consumers.Count);
+            foreach (var c in g.Consumers.Values)
+            {
+                WriteString(c.Name);
+                WriteInt64(c.SeenTime);
+                WriteInt64(c.ActiveTime);
+            }
+
+            WriteVarint((ulong)g.PendingOrder.Count);
+            foreach (var id in g.PendingOrder)
+            {
+                var p = g.Pending[id];
+                WriteId(id);
+                WriteString(p.Owner?.Name ?? []);
+                WriteInt64(p.DeliveryTime);
+                WriteVarint((ulong)p.DeliveryCount);
+            }
+        }
+    }
+
+    private void WriteId(StreamId id)
+    {
+        WriteVarint(id.Ms);
+        WriteVarint(id.Seq);
     }
 
     public void Finish()
@@ -323,9 +378,60 @@ public sealed class SnapshotReader
                 return z;
             }
 
+            case SnapshotFormat.TypeStream:
+                return ReadStream();
+
             default:
                 throw new SnapshotFormatException($"unknown value type 0x{type:x2}");
         }
+    }
+
+    private RedisStream ReadStream()
+    {
+        var s = new RedisStream();
+        for (ulong n = ReadVarint(); n > 0; n--)
+        {
+            var id = ReadId();
+            var fields = new byte[ReadVarint()][];
+            for (int i = 0; i < fields.Length; i++) fields[i] = ReadString();
+            s.Log.Append(new StreamEntry(id, fields));
+        }
+
+        s.LastId = ReadId();
+        s.MaxDeletedId = ReadId();
+        s.EntriesAdded = (long)ReadVarint();
+        for (ulong groups = ReadVarint(); groups > 0; groups--)
+        {
+            var name = ReadString();
+            var last = ReadId();
+            ulong z = ReadVarint();
+            var g = new ConsumerGroup(name, last, (long)(z >> 1) ^ -(long)(z & 1));
+            for (ulong n = ReadVarint(); n > 0; n--)
+            {
+                var cname = ReadString();
+                long seen = ReadInt64();
+                g.Consumers[cname] = new StreamConsumer(cname, seen) { ActiveTime = ReadInt64() };
+            }
+
+            for (ulong n = ReadVarint(); n > 0; n--)
+            {
+                var id = ReadId();
+                var owner = ReadString();
+                long time = ReadInt64();
+                long count = (long)ReadVarint();
+                g.AddPending(new PendingEntry(id, g.Consumers.GetValueOrDefault(owner), time, count));
+            }
+
+            s.Groups.Add(g);
+        }
+
+        return s;
+    }
+
+    private StreamId ReadId()
+    {
+        ulong ms = ReadVarint();
+        return new StreamId(ms, ReadVarint());
     }
 
     private void VerifyChecksum()

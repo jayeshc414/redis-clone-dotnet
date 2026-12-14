@@ -9,6 +9,7 @@ public enum RedisType : byte
     Hash,
     Set,
     SortedSet,
+    Stream,
 }
 
 /// <summary>Base class of every stored value.</summary>
@@ -29,6 +30,7 @@ public abstract class RedisObject
         RedisType.Hash => "hash",
         RedisType.Set => "set",
         RedisType.SortedSet => "zset",
+        RedisType.Stream => "stream",
         _ => "none",
     };
 }

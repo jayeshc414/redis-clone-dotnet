@@ -37,3 +37,13 @@ public sealed class ByteArrayComparer : IEqualityComparer<byte[]>, IAlternateEqu
         return h.ToHashCode();
     }
 }
+
+/// <summary>Byte-wise ordering (memcmp), as Redis orders names in its radix trees.</summary>
+public sealed class ByteArrayOrdinalComparer : IComparer<byte[]>
+{
+    public static readonly ByteArrayOrdinalComparer Instance = new();
+
+    private ByteArrayOrdinalComparer() { }
+
+    public int Compare(byte[]? x, byte[]? y) => x.AsSpan().SequenceCompareTo(y);
+}
