@@ -13,10 +13,10 @@ public static class TransactionCommands
     public static void Register(CommandTable t)
     {
         t.Add("multi", 1, Fast | NoMulti, 0, 0, 0, Multi);
-        t.Add("exec", 1, NoMulti, 0, 0, 0, Exec);
-        t.Add("discard", 1, Fast | NoMulti, 0, 0, 0, Discard);
+        t.Add("exec", 1, NoMulti | Global, 0, 0, 0, Exec);
+        t.Add("discard", 1, Fast | NoMulti | Global, 0, 0, 0, Discard);
         t.Add("watch", -2, Fast | NoMulti, 1, -1, 1, Watch);
-        t.Add("unwatch", 1, Fast | NoMulti, 0, 0, 0, Unwatch);
+        t.Add("unwatch", 1, Fast | NoMulti | Global, 0, 0, 0, Unwatch);
     }
 
     private static void Multi(CommandContext ctx, ReadOnlySpan<ReadOnlyMemory<byte>> a)
@@ -40,7 +40,7 @@ public static class TransactionCommands
         tx.InMulti = false;
         tx.Aborted = false;
         tx.Queued.Clear();
-        ctx.Shard.Watches.UnwatchAll(ctx.Client);
+        foreach (var shard in ctx.Server.Executor.Shards) shard.Watches.UnwatchAll(ctx.Client);
     }
 
     private static void Exec(CommandContext ctx, ReadOnlySpan<ReadOnlyMemory<byte>> a)
@@ -69,7 +69,6 @@ public static class TransactionCommands
 
         var queued = tx.Queued.ToArray();
         var client = ctx.Client;
-        var shard = ctx.Shard;
         long now = ctx.Now;
         Reset(ctx); // unwatch before running: our own writes must not mark us dirty
 
@@ -84,9 +83,9 @@ public static class TransactionCommands
             ctx.Writer.WriteArrayHeader(queued.Length);
             foreach (var args in queued)
             {
-                var def = server.Commands.Find(args[0].Span)!;
                 // Errors inside EXEC (e.g. WRONGTYPE) are per-command replies; the rest still run (no rollback).
-                shard.Call(client, def, args, now);
+                // EXEC is Global: with sharding every shard is paused, so each command runs on its key's shard.
+                server.Executor.ExecuteInline(client, args, now);
             }
         }
         finally
@@ -126,13 +125,14 @@ public static class TransactionCommands
             return;
         }
 
-        for (int i = 1; i < a.Length; i++) ctx.Shard.Watches.Watch(ctx.Client, ctx.Client.DbIndex, a[i].Span);
+        // Each key is watched on the shard that owns it (with sharding, the executor pauses those shards).
+        for (int i = 1; i < a.Length; i++) ctx.Server.Executor.ShardFor(a[i].Span).Watches.Watch(ctx.Client, ctx.Client.DbIndex, a[i].Span);
         ctx.Writer.WriteOk();
     }
 
     private static void Unwatch(CommandContext ctx, ReadOnlySpan<ReadOnlyMemory<byte>> a)
     {
-        ctx.Shard.Watches.UnwatchAll(ctx.Client);
+        foreach (var shard in ctx.Server.Executor.Shards) shard.Watches.UnwatchAll(ctx.Client);
         ctx.Writer.WriteOk();
     }
 

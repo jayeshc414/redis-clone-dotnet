@@ -124,6 +124,9 @@ public class DifferentialTests(ServerFixture ours, RealRedisFixture real) : ICla
         ],
     };
 
+    /// <summary>Lets the sharded variant co-locate the script's keys with a hash tag.</summary>
+    protected virtual string[] Adapt(string[] cmd) => cmd;
+
     [Theory]
     [MemberData(nameof(Scripts))]
     public void Replies_match_real_redis(string name)
@@ -131,8 +134,9 @@ public class DifferentialTests(ServerFixture ours, RealRedisFixture real) : ICla
         Assert.SkipUnless(real.Available, "redis-server not installed");
         using var a = new RawClient(ours.Port);
         using var b = new RawClient(real.Port);
-        foreach (var cmd in Script[name])
+        foreach (var original in Script[name])
         {
+            var cmd = Adapt(original);
             var expected = b.Command(cmd).ToString();
             var actual = a.Command(cmd).ToString();
             Assert.True(expected == actual, $"{string.Join(' ', cmd)}\n  redis: {expected}\n  ours:  {actual}");

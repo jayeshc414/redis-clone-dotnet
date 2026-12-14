@@ -57,6 +57,9 @@ public sealed class ClientSession : IDisposable
 
     public BatchCompletion Completion { get; } = new();
 
+    /// <summary>Per-connection scratch state owned by the executor (sharded mode's per-shard proxies).</summary>
+    public object? ExecutorState { get; set; }
+
     /// <summary>Installed by the transport: asks it to flush <see cref="Output"/> soon (used for pushes).</summary>
     public Action<ClientSession>? FlushRequested { get; set; }
 

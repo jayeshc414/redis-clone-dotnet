@@ -163,9 +163,8 @@ public sealed class PersistenceManager : IDisposable
 
     private void ExecuteLoaded(ClientSession client, ReadOnlySpan<ReadOnlyMemory<byte>> args)
     {
-        // Route by the first key so sharded mode loads keys onto their owning shard.
-        var shard = args.Length > 1 ? _state.Executor.ShardFor(args[1].Span) : Shards[0];
-        shard.Execute(client, args, _state.NowMs);
+        // Every shard is paused while loading: route each command to the shard(s) owning its keys.
+        _state.Executor.ExecuteInline(client, args, _state.NowMs);
     }
 
     private void OpenWriterAfterLoad()

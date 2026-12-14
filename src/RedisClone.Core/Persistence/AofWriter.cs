@@ -19,6 +19,7 @@ public sealed class AofWriter : ICommandPropagator, IDisposable
     private readonly PooledBufferWriter _buffer = new(64 * 1024, 4 * 1024 * 1024);
     private readonly Func<AppendFsync> _policy;
     private readonly object _handleLock = new();
+    private readonly object _bufferLock = new(); // shards propagate from their own threads
     private readonly Thread _syncThread;
     private readonly ManualResetEventSlim _stop = new();
     private SafeFileHandle _handle;
@@ -56,6 +57,11 @@ public sealed class AofWriter : ICommandPropagator, IDisposable
 
     public void Propagate(int db, ReadOnlySpan<ReadOnlyMemory<byte>> args)
     {
+        lock (_bufferLock) PropagateLocked(db, args);
+    }
+
+    private void PropagateLocked(int db, ReadOnlySpan<ReadOnlyMemory<byte>> args)
+    {
         if (db != _selectedDb)
         {
             Span<byte> num = stackalloc byte[11];
@@ -91,6 +97,11 @@ public sealed class AofWriter : ICommandPropagator, IDisposable
     /// <summary>Writes the batch's commands to the file (and fsyncs under <c>always</c>).</summary>
     public void FlushBatch()
     {
+        lock (_bufferLock) FlushLocked();
+    }
+
+    private void FlushLocked()
+    {
         if (_buffer.WrittenCount == 0) return;
         try
         {
@@ -124,7 +135,20 @@ public sealed class AofWriter : ICommandPropagator, IDisposable
     /// <summary>Starts appending to a new INCR file (rewrite start). The old file is fsynced and closed.</summary>
     public void SwitchTo(string path)
     {
-        FlushBatch();
+        Monitor.Enter(_bufferLock);
+        try
+        {
+            SwitchLocked(path);
+        }
+        finally
+        {
+            Monitor.Exit(_bufferLock);
+        }
+    }
+
+    private void SwitchLocked(string path)
+    {
+        FlushLocked();
         var (h, off) = Open(path);
         SafeFileHandle old;
         lock (_handleLock)

@@ -17,8 +17,13 @@ public class RecoveryTests : IDisposable
         try { Directory.Delete(_dir, recursive: true); } catch (IOException) { }
     }
 
+    /// <summary>Overridden to rerun every recovery scenario on the sharded executor.</summary>
+    protected virtual int ShardCount => 0;
+
     private ServerConfig Config(string? dir = null, bool aof = true, string save = "", AppendFsync fsync = AppendFsync.EverySec) => new()
     {
+        Mode = ShardCount > 0 ? ExecutionMode.Sharded : ExecutionMode.Single,
+        Shards = Math.Max(1, ShardCount),
         Port = 0,
         Bind = "127.0.0.1",
         Dir = dir ?? _dir,

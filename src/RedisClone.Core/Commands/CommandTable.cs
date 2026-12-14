@@ -18,7 +18,14 @@ public sealed class CommandTable
 
     public IEnumerable<CommandDef> All => _commands.Values;
 
-    public void Add(CommandDef def) => _commands[Encoding.ASCII.GetBytes(def.Name.ToUpperInvariant())] = def;
+    /// <summary>Upper bound of <see cref="CommandDef.Id"/>: sizes per-shard statistics arrays.</summary>
+    public int IdLimit { get; private set; }
+
+    public void Add(CommandDef def)
+    {
+        if (def.Id < 0) def.Id = IdLimit++;
+        _commands[Encoding.ASCII.GetBytes(def.Name.ToUpperInvariant())] = def;
+    }
 
     public void Add(string name, int arity, CommandFlags flags, int firstKey, int lastKey, int step, CommandHandler handler) =>
         Add(new CommandDef(name, arity, flags, firstKey, lastKey, step, handler));
@@ -44,6 +51,11 @@ public sealed class CommandTable
         PubSubCommands.Register(t);
         TransactionCommands.Register(t);
         PersistenceCommands.Register(t);
+
+        // Commands whose keys are counted by an argument.
+        t.Find("zunionstore"u8)!.KeyFinder = CommandDef.NumKeys(2, 1);
+        t.Find("zinterstore"u8)!.KeyFinder = CommandDef.NumKeys(2, 1);
+        t.Find("sintercard"u8)!.KeyFinder = CommandDef.NumKeys(1);
         return t;
     }
 }

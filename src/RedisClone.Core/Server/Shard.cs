@@ -34,9 +34,13 @@ public sealed class Shard
         }
         _ctx = new CommandContext(server, this);
         Watches = new WatchRegistry(Databases);
+        CommandStats = new CommandStat[server.Commands.IdLimit];
     }
 
     public WatchRegistry Watches { get; }
+
+    /// <summary>Calls and time per command (indexed by <see cref="CommandDef.Id"/>), summed by INFO.</summary>
+    public CommandStat[] CommandStats { get; }
 
     private static readonly ReadOnlyMemory<byte> DelName = "DEL"u8.ToArray();
 
@@ -72,12 +76,16 @@ public sealed class Shard
     }
 
     /// <summary>Executes a whole batch under the client's output lock (one lock round-trip per batch).</summary>
-    public void ExecuteBatch(ClientSession client, RequestBatch batch, bool endTurn = true)
+    public void ExecuteBatch(ClientSession client, RequestBatch batch, bool endTurn = true) =>
+        ExecuteBatch(client, batch, 0, batch.Count, endTurn);
+
+    /// <summary>Executes commands [start, start+count) of the batch (the sharded executor splits batches).</summary>
+    public void ExecuteBatch(ClientSession client, RequestBatch batch, int start, int count, bool endTurn = true)
     {
         long now = _server.NowMs;
         lock (client.OutputLock)
         {
-            for (int i = 0; i < batch.Count; i++)
+            for (int i = start; i < start + count; i++)
             {
                 Execute(client, batch[i], now);
                 if (client.CloseRequested) break;
@@ -171,8 +179,10 @@ public sealed class Shard
 
         long start = Stopwatch.GetTimestamp();
         def.Handler(ctx, args);
-        def.MicrosecondsTotal += (long)Stopwatch.GetElapsedTime(start).TotalMicroseconds;
-        def.Calls++;
+        // Per-shard counters: a shared counter per command would bounce one cache line between every core.
+        ref var stat = ref CommandStats[def.Id];
+        stat.Microseconds += (long)Stopwatch.GetElapsedTime(start).TotalMicroseconds;
+        stat.Calls++;
         CommandsProcessed++;
         if (ctx.Dirty > 0) _server.AddDirty(ctx.Dirty);
 
@@ -227,4 +237,10 @@ public sealed class Shard
         var text = Encoding.UTF8.GetString(s.Length > 64 ? s[..64] : s);
         return text.Replace('\r', ' ').Replace('\n', ' ');
     }
+}
+
+public struct CommandStat
+{
+    public long Calls;
+    public long Microseconds;
 }

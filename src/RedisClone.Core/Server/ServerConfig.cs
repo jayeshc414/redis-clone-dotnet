@@ -2,6 +2,15 @@ using System.Globalization;
 
 namespace RedisClone.Server;
 
+/// <summary>How the sharded executor runs a pipeline whose keys live on several shards.</summary>
+public enum PipelineOrdering
+{
+    /// <summary>One command after another, like Redis: other clients observe a client's writes in order.</summary>
+    Strict,
+    /// <summary>Keyed commands on different shards run in parallel; replies are still returned in order.</summary>
+    Relaxed,
+}
+
 public enum ExecutionMode
 {
     /// <summary>One executor thread owns the whole keyspace (the Redis model).</summary>
@@ -34,8 +43,9 @@ public sealed class ServerConfig
         Add("maxclients", () => MaxClients.ToString(CultureInfo.InvariantCulture), v => MaxClients = ParseInt(v, 1, 1_000_000));
         Add("timeout", () => IdleTimeoutSeconds.ToString(CultureInfo.InvariantCulture), v => IdleTimeoutSeconds = ParseInt(v, 0, int.MaxValue));
         Add("requirepass", () => RequirePass ?? "", v => RequirePass = v.Length == 0 ? null : v);
+        Add("pipeline-ordering", () => PipelineOrdering.ToString().ToLowerInvariant(), v => PipelineOrdering = ParseEnum<PipelineOrdering>(v));
         Add("execution-mode", () => Mode == ExecutionMode.Single ? "single" : "sharded", v => Mode = ParseEnum<ExecutionMode>(v), mutable: false);
-        Add("shards", () => Shards.ToString(CultureInfo.InvariantCulture), v => Shards = ParseInt(v, 1, 256), mutable: false);
+        Add("shards", () => Shards.ToString(CultureInfo.InvariantCulture), v => Shards = ParseInt(v, 1, 64), mutable: false);
         Add("dir", () => Dir, v => Dir = v);
         Add("dbfilename", () => DbFilename, v => DbFilename = v);
         Add("appendonly", () => AppendOnly ? "yes" : "no", v => AppendOnly = ParseBool(v));
@@ -65,6 +75,7 @@ public sealed class ServerConfig
     public string? RequirePass { get; set; }
     public ExecutionMode Mode { get; set; } = ExecutionMode.Single;
     public int Shards { get; set; } = Math.Max(1, Environment.ProcessorCount - 1);
+    public PipelineOrdering PipelineOrdering { get; set; } = PipelineOrdering.Strict;
     public string Dir { get; set; } = ".";
     public string DbFilename { get; set; } = "dump.rcdb";
     public bool AppendOnly { get; set; }

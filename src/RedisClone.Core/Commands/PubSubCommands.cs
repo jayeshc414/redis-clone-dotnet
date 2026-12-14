@@ -7,12 +7,12 @@ public static class PubSubCommands
 {
     public static void Register(CommandTable t)
     {
-        t.Add("subscribe", -2, PubSub | Global, 0, 0, 0, (c, a) => Sub(c, a, pattern: false));
-        t.Add("psubscribe", -2, PubSub | Global, 0, 0, 0, (c, a) => Sub(c, a, pattern: true));
-        t.Add("unsubscribe", -1, PubSub | Global, 0, 0, 0, (c, a) => Unsub(c, a, pattern: false));
-        t.Add("punsubscribe", -1, PubSub | Global, 0, 0, 0, (c, a) => Unsub(c, a, pattern: true));
-        t.Add("publish", 3, PubSub | Fast | Global, 0, 0, 0, Publish);
-        t.Add("pubsub", -2, PubSub | Global, 0, 0, 0, PubSubCmd);
+        t.Add("subscribe", -2, PubSub, 0, 0, 0, (c, a) => Sub(c, a, pattern: false));
+        t.Add("psubscribe", -2, PubSub, 0, 0, 0, (c, a) => Sub(c, a, pattern: true));
+        t.Add("unsubscribe", -1, PubSub, 0, 0, 0, (c, a) => Unsub(c, a, pattern: false));
+        t.Add("punsubscribe", -1, PubSub, 0, 0, 0, (c, a) => Unsub(c, a, pattern: true));
+        t.Add("publish", 3, PubSub | Fast, 0, 0, 0, Publish);
+        t.Add("pubsub", -2, PubSub, 0, 0, 0, PubSubCmd);
     }
 
     private static void Confirm(CommandContext ctx, ReadOnlySpan<byte> kind, ReadOnlySpan<byte> name, bool isNull, int count)

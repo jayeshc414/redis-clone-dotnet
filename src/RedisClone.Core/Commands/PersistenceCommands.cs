@@ -10,7 +10,7 @@ public static class PersistenceCommands
         t.Add("save", 1, Admin | NoMulti | Global, 0, 0, 0, Save);
         t.Add("bgsave", -1, Admin | NoMulti | Global, 0, 0, 0, BgSave);
         t.Add("bgrewriteaof", 1, Admin | NoMulti | Global, 0, 0, 0, BgRewriteAof);
-        t.Add("lastsave", 1, Fast | Global, 0, 0, 0, LastSave);
+        t.Add("lastsave", 1, Fast, 0, 0, 0, LastSave);
         t.Add("shutdown", -1, Admin | NoMulti | Global | NoAuth, 0, 0, 0, Shutdown);
     }
 

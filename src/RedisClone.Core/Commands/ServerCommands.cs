@@ -28,7 +28,7 @@ public static class ServerCommands
         t.Add("flushdb", -1, Write | Global, 0, 0, 0, FlushDb);
         t.Add("flushall", -1, Write | Global, 0, 0, 0, FlushAll);
         t.Add("debug", -2, Admin | Global, 0, 0, 0, Debug);
-        t.Add("reset", 1, Fast | PubSub | NoAuth | NoMulti, 0, 0, 0, Reset);
+        t.Add("reset", 1, Fast | PubSub | NoAuth | NoMulti | Global, 0, 0, 0, Reset);
     }
 
     private static void Ping(CommandContext ctx, ReadOnlySpan<ReadOnlyMemory<byte>> a)
@@ -184,7 +184,7 @@ public static class ServerCommands
     }
 
     private static void DbSize(CommandContext ctx, ReadOnlySpan<ReadOnlyMemory<byte>> a) =>
-        ctx.Writer.WriteInteger(ctx.Shard.Databases[ctx.Client.DbIndex].Count);
+        ctx.Writer.WriteInteger(ctx.Server.Executor.Shards.Sum(s => (long)s.Databases[ctx.Client.DbIndex].Count));
 
     private static bool ParseFlushMode(CommandContext ctx, ReadOnlySpan<ReadOnlyMemory<byte>> a)
     {
@@ -197,8 +197,12 @@ public static class ServerCommands
     private static void FlushDb(CommandContext ctx, ReadOnlySpan<ReadOnlyMemory<byte>> a)
     {
         if (!ParseFlushMode(ctx, a)) return;
-        ctx.Db.Clear();
-        ctx.Shard.Watches.TouchAll(ctx.Db.Index);
+        foreach (var shard in ctx.Server.Executor.Shards)
+        {
+            shard.Databases[ctx.Client.DbIndex].Clear();
+            shard.Watches.TouchAll(ctx.Client.DbIndex);
+        }
+
         ctx.Dirty++;
         ctx.Writer.WriteOk();
     }
@@ -206,11 +210,15 @@ public static class ServerCommands
     private static void FlushAll(CommandContext ctx, ReadOnlySpan<ReadOnlyMemory<byte>> a)
     {
         if (!ParseFlushMode(ctx, a)) return;
-        foreach (var db in ctx.Shard.Databases)
+        foreach (var shard in ctx.Server.Executor.Shards)
         {
-            db.Clear();
-            ctx.Shard.Watches.TouchAll(db.Index);
+            foreach (var db in shard.Databases)
+            {
+                db.Clear();
+                shard.Watches.TouchAll(db.Index);
+            }
         }
+
         ctx.Dirty++;
         ctx.Writer.WriteOk();
     }
@@ -219,7 +227,7 @@ public static class ServerCommands
     {
         var c = ctx.Client;
         c.DbIndex = 0;
-        ctx.Shard.Watches.UnwatchAll(c);
+        foreach (var shard in ctx.Server.Executor.Shards) shard.Watches.UnwatchAll(c);
         c.Transaction = null;
         c.Writer.Protocol = 2;
         c.Name = null;
@@ -257,10 +265,11 @@ public static class ServerCommands
             for (long i = 0; i < count; i++)
             {
                 var key = System.Text.Encoding.ASCII.GetBytes($"{prefix}:{i}");
-                if (ctx.Db.Peek(key) is not null) continue;
+                var target = ctx.Server.Executor.ShardFor(key).Databases[ctx.Client.DbIndex];
+                if (target.Peek(key) is not null) continue;
                 var value = System.Text.Encoding.ASCII.GetBytes($"value:{i}");
                 if (size > 0) System.Array.Resize(ref value, (int)size);
-                ctx.Db.Add(key, new Storage.RedisString(value));
+                target.Add(key, new Storage.RedisString(value));
             }
 
             ctx.Writer.WriteOk();
@@ -315,11 +324,7 @@ public static class ServerCommands
         }
         else if (Args.Is(a[1], "RESETSTAT"u8) && a.Length == 2)
         {
-            foreach (var def in ctx.Server.Commands.All)
-            {
-                def.Calls = 0;
-                def.MicrosecondsTotal = 0;
-            }
+            foreach (var shard in ctx.Server.Executor.Shards) System.Array.Clear(shard.CommandStats);
 
             w.WriteOk();
         }
@@ -372,7 +377,7 @@ public static class ServerCommands
             }
 
             Span<int> idx = stackalloc int[256];
-            int n = def.GetKeyIndexes(a.Length - 2, idx);
+            int n = def.GetKeyIndexes(a[2..], idx);
             w.WriteArrayHeader(n);
             for (int i = 0; i < n; i++) w.WriteBulkString(a[idx[i] + 2].Span);
         }
@@ -606,9 +611,17 @@ public static class ServerCommands
         if (Want("commandstats"))
         {
             sb.Append("# Commandstats\r\n");
-            foreach (var def in server.Commands.All.Where(d => d.Calls > 0).OrderBy(d => d.Name, StringComparer.Ordinal))
+            foreach (var def in server.Commands.All.OrderBy(d => d.Name, StringComparer.Ordinal))
             {
-                sb.Append(inv, $"cmdstat_{def.Name}:calls={def.Calls},usec={def.MicrosecondsTotal},usec_per_call={(double)def.MicrosecondsTotal / def.Calls:F2}\r\n");
+                long calls = 0, usec = 0;
+                foreach (var shard in shards)
+                {
+                    calls += shard.CommandStats[def.Id].Calls;
+                    usec += shard.CommandStats[def.Id].Microseconds;
+                }
+
+                if (calls == 0) continue;
+                sb.Append(inv, $"cmdstat_{def.Name}:calls={calls},usec={usec},usec_per_call={(double)usec / calls:F2}\r\n");
             }
 
             sb.Append("\r\n");

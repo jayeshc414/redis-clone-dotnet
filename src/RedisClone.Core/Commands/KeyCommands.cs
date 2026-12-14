@@ -179,9 +179,12 @@ public static class KeyCommands
         var pattern = a[1].Span;
         bool all = pattern.Length == 1 && pattern[0] == (byte)'*';
         var result = new List<byte[]>();
-        foreach (var e in ctx.Db.LiveEntries(ctx.Now))
+        foreach (var shard in ctx.Server.Executor.Shards)
         {
-            if (all || GlobMatcher.IsMatch(pattern, e.Key)) result.Add(e.Key);
+            foreach (var e in shard.Databases[ctx.Client.DbIndex].LiveEntries(ctx.Now))
+            {
+                if (all || GlobMatcher.IsMatch(pattern, e.Key)) result.Add(e.Key);
+            }
         }
 
         ctx.Writer.WriteArrayHeader(result.Count);
@@ -199,14 +202,25 @@ public static class KeyCommands
 
         if (!TryParseScanOptions(ctx, a, 2, allowType: true, out var match, out long count, out var type)) return;
 
+        // With N shards the cursor is inner * N + shard: scan shard by shard, each with its own
+        // reverse-binary cursor, so the SCAN guarantees hold per shard and therefore overall.
+        var shards = ctx.Server.Executor.Shards;
+        ulong n = (ulong)shards.Count;
+        int shardIndex = (int)(cursor % n);
+        ulong inner = cursor / n;
         var found = new List<RedisEntry>();
         long maxIterations = count * 10;
-        var keys = ctx.Db.Keys;
         do
         {
-            cursor = keys.Scan(cursor, found.Add);
+            inner = shards[shardIndex].Databases[ctx.Client.DbIndex].Keys.Scan(inner, found.Add);
+            if (inner == 0)
+            {
+                if (++shardIndex == shards.Count) break;
+            }
         }
-        while (cursor != 0 && --maxIterations > 0 && found.Count < count);
+        while (--maxIterations > 0 && found.Count < count);
+
+        cursor = shardIndex == shards.Count ? 0 : (inner * n) + (ulong)shardIndex;
 
         var keep = new List<byte[]>(found.Count);
         foreach (var e in found)
@@ -262,7 +276,26 @@ public static class KeyCommands
 
     private static void RandomKey(CommandContext ctx, ReadOnlySpan<ReadOnlyMemory<byte>> a)
     {
-        var e = ctx.Db.GetRandom(ctx.Now, ctx.Shard.Random);
+        // Pick a shard weighted by its key count, then a random key in it.
+        var shards = ctx.Server.Executor.Shards;
+        long total = shards.Sum(s => (long)s.Databases[ctx.Client.DbIndex].Count);
+        RedisEntry? e = null;
+        if (total > 0)
+        {
+            long pick = ctx.Shard.Random.NextInt64(total);
+            foreach (var s in shards)
+            {
+                var db = s.Databases[ctx.Client.DbIndex];
+                if (pick < db.Count)
+                {
+                    e = db.GetRandom(ctx.Now, ctx.Shard.Random);
+                    break;
+                }
+
+                pick -= db.Count;
+            }
+        }
+
         if (e is null) ctx.Writer.WriteNull();
         else ctx.Writer.WriteBulkString(e.Key);
     }

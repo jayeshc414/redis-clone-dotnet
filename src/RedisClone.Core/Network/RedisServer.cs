@@ -18,7 +18,7 @@ public sealed class RedisServer : IAsyncDisposable
         State = new ServerState(config, time);
         State.Executor = config.Mode == ExecutionMode.Single
             ? new SingleThreadExecutor(State)
-            : throw new NotSupportedException("sharded mode arrives in M6");
+            : new ShardedExecutor(State, config.Shards > 0 ? config.Shards : Environment.ProcessorCount);
 
         State.Persistence = new Persistence.PersistenceManager(State);
         StartupHooks.Add(_ => State.Executor.RunExclusiveAsync(() =>
