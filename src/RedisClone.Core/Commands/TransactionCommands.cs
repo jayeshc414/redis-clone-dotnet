@@ -102,6 +102,13 @@ public static class TransactionCommands
             outer.Propagate(buffer.Commands[^1].Db, ["EXEC"u8.ToArray()]);
         }
 
+        // Clients blocked on keys the transaction pushed to are served now, after the whole transaction
+        // (EXEC is Global, so every shard is paused and can be served from here).
+        foreach (var shard in server.Executor.Shards)
+        {
+            if (shard.Blocking.HasReady) shard.ServeBlocked(now);
+        }
+
         // The nested Call()s re-pointed the shared context; make sure EXEC itself propagates nothing.
         ctx.Dirty = 0;
         ctx.PropagateOverride = null;

@@ -34,10 +34,14 @@ public sealed class Shard
         }
         _ctx = new CommandContext(server, this);
         Watches = new WatchRegistry(Databases);
+        Blocking = new BlockingRegistry(Databases);
         CommandStats = new CommandStat[server.Commands.IdLimit];
     }
 
     public WatchRegistry Watches { get; }
+
+    /// <summary>Clients blocked on keys of this shard (BLPOP, BZPOPMIN, XREAD BLOCK...).</summary>
+    public BlockingRegistry Blocking { get; }
 
     /// <summary>Calls and time per command (indexed by <see cref="CommandDef.Id"/>), summed by INFO.</summary>
     public CommandStat[] CommandStats { get; }
@@ -104,6 +108,7 @@ public sealed class Shard
     public void EndTurn()
     {
         _server.Propagator?.FlushBatch();
+        _server.Unblocks.Drain(); // served blocked clients see their pop only once it is durable too
         _server.PubSub.FlushPending();
     }
 
@@ -180,6 +185,7 @@ public sealed class Shard
         ctx.Now = now;
         ctx.Dirty = 0;
         ctx.PropagateOverride = null;
+        ctx.Serving = false;
         client.LastCommand = def.Name;
 
         long start = Stopwatch.GetTimestamp();
@@ -202,6 +208,57 @@ public sealed class Shard
                 propagator.Propagate(client.DbIndex, args);
             }
         }
+
+        // Like Redis' handleClientsBlockedOnKeys after each command; inside MULTI/EXEC only once the
+        // whole transaction ran, so a waiter never sees an intermediate state.
+        if (Blocking.HasReady && !client.InExec) ServeBlocked(now);
+    }
+
+    /// <summary>Serves clients blocked on keys that changed (FIFO per key).</summary>
+    public void ServeBlocked(long now) =>
+        Blocking.ServeReady(b => TryServe(b, now), (db, key) => Databases[db].Get(key, now) is not null);
+
+    /// <summary>
+    /// Re-runs a blocked client's command in "serve" mode: it pops and replies if it can, or reports that
+    /// it would still block (nothing written). Propagates the resulting pop like a normal write.
+    /// </summary>
+    private bool TryServe(BlockedClient b, long now)
+    {
+        var client = b.Client;
+        var def = b.Command;
+        var args = b.Args.AsSpan();
+        var ctx = _ctx;
+        lock (client.OutputLock)
+        {
+            ctx.Client = client;
+            ctx.Command = def;
+            var db = ctx.Db = Databases[b.Db];
+            db.Expiry = ExpiryPolicy.Active;
+            ctx.Now = now;
+            ctx.Dirty = 0;
+            ctx.PropagateOverride = null;
+            ctx.Serving = true;
+            ctx.WouldBlock = false;
+            def.Handler(ctx, args);
+            ctx.Serving = false;
+            if (ctx.WouldBlock) return false;
+        }
+
+        ref var stat = ref CommandStats[def.Id];
+        stat.Calls++;
+        CommandsProcessed++;
+        if (ctx.Dirty > 0)
+        {
+            _server.AddDirty(ctx.Dirty);
+            if (_server.Propagator is { } propagator && ctx.PropagateOverride is { } list)
+            {
+                foreach (var p in list) propagator.Propagate(b.Db, p);
+            }
+        }
+
+        _server.Unblocks.OnUnblocked();
+        _server.Unblocks.Enqueue(b);
+        return true;
     }
 
     /// <summary>Periodic housekeeping (serverCron): active expiry, incremental rehash, stats.</summary>
@@ -226,7 +283,10 @@ public sealed class Shard
             _lastSampleTicks = ticks;
         }
 
+        if (Blocking.HasReady) ServeBlocked(now); // keys changed outside a client command
+        if (Blocking.QueuedEntries > 0) Blocking.Purge();
         _server.Propagator?.FlushBatch(); // DELs from active expiry
+        _server.Unblocks.Drain();
     }
 
     internal static string UnknownCommandMessage(ReadOnlySpan<ReadOnlyMemory<byte>> args)

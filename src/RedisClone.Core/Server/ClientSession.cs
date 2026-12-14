@@ -67,6 +67,9 @@ public sealed class ClientSession : IDisposable
     /// <summary>Set by WAIT: the connection awaits the replicas' acknowledgements before replying.</summary>
     public (long Offset, int Replicas, long TimeoutMs)? PendingWait { get; set; }
 
+    /// <summary>Set when the last command blocked (BLPOP...): the connection waits for it before reading on.</summary>
+    public BlockedClient? PendingBlock { get; set; }
+
     public BatchCompletion Completion { get; } = new();
 
     /// <summary>Per-connection scratch state owned by the executor (sharded mode's per-shard proxies).</summary>

@@ -129,7 +129,14 @@ public sealed class Database
         _expiring.Remove(e);
     }
 
-    public void Touch(ReadOnlySpan<byte> key) => KeyTouched?.Invoke(this, key);
+    /// <summary>Set by the shard's blocking registry: a key that clients wait on (BLPOP...) was modified.</summary>
+    public KeyTouchedHandler? KeyReady { get; set; }
+
+    public void Touch(ReadOnlySpan<byte> key)
+    {
+        KeyTouched?.Invoke(this, key);
+        KeyReady?.Invoke(this, key);
+    }
 
     private void DeleteExpired(RedisEntry e)
     {

@@ -540,6 +540,7 @@ public static class ServerCommands
         {
             sb.Append("# Clients\r\n");
             sb.Append(inv, $"connected_clients:{server.Clients.Count}\r\n");
+            sb.Append(inv, $"blocked_clients:{server.Unblocks.BlockedCount}\r\n");
             sb.Append(inv, $"maxclients:{server.Config.MaxClients}\r\n");
             sb.Append(inv, $"pubsub_clients:{server.Clients.Values.Count(c => c.SubscriptionCount > 0)}\r\n");
             sb.Append("\r\n");

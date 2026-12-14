@@ -96,6 +96,9 @@ public sealed class ServerState
     /// <summary>Channel registry for pub/sub.</summary>
     public PubSubHub PubSub { get; } = new();
 
+    /// <summary>Blocked-client accounting and the hand-off of served ones back to their connections.</summary>
+    public UnblockQueue Unblocks { get; } = new();
+
     private long _dirty;
 
     /// <summary>Writes since the last successful snapshot (Redis' server.dirty); drives the save rules.</summary>

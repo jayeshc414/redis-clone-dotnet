@@ -42,6 +42,47 @@ public sealed class CommandContext
 
     public void Propagate(params ReadOnlyMemory<byte>[] args) => (PropagateOverride ??= []).Add(args);
 
+    /// <summary>True while a blocked client's command is re-run because one of its keys changed.</summary>
+    public bool Serving { get; internal set; }
+
+    /// <summary>Set by a handler in serve mode when there is still nothing for it (the client keeps waiting).</summary>
+    public bool WouldBlock { get; internal set; }
+
+    /// <summary>
+    /// Called by a blocking command that found nothing to pop. Inside MULTI/EXEC (and for the replication
+    /// link) it replies null at once, as Redis does; when re-run in serve mode it keeps the client waiting;
+    /// otherwise it parks the client until one of <paramref name="keys"/> changes or the timeout passes.
+    /// </summary>
+    public void Block(ReadOnlySpan<ReadOnlyMemory<byte>> args, ReadOnlySpan<ReadOnlyMemory<byte>> keys, long timeoutMs, BlockedNullReply nullReply)
+    {
+        if (Serving)
+        {
+            WouldBlock = true;
+            return;
+        }
+
+        if (Client.InExec || Client.IsPrimaryLink)
+        {
+            WriteBlockedNull(Writer, nullReply);
+            return;
+        }
+
+        var copy = new ReadOnlyMemory<byte>[args.Length];
+        for (int i = 0; i < args.Length; i++) copy[i] = args[i].ToArray();
+        var keyCopies = new byte[keys.Length][];
+        for (int i = 0; i < keys.Length; i++) keyCopies[i] = keys[i].ToArray();
+        var blocked = new BlockedClient(Client, Shard, Command, copy, keyCopies, timeoutMs, nullReply);
+        Shard.Blocking.Add(blocked);
+        Server.Unblocks.OnBlocked();
+        Client.PendingBlock = blocked;
+    }
+
+    public static void WriteBlockedNull(RespWriter w, BlockedNullReply kind)
+    {
+        if (kind == BlockedNullReply.Bulk) w.WriteNull();
+        else w.WriteNullArray();
+    }
+
     public Database GetDb(int index) => Shard.Databases[index];
 
     /// <summary>Records a modification of <paramref name="key"/>: bumps dirty (persistence) and signals WATCH.</summary>
