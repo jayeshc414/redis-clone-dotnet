@@ -1,0 +1,322 @@
+@page "/keys"
+@inherits DashboardPage
+
+<PageTitle>Keys · redis-clone</PageTitle>
+
+<div class="page-head">
+    <h1>Keys</h1>
+    <span class="muted">SCAN with a glob pattern; TYPE and TTL are pipelined per page</span>
+</div>
+
+<div class="keys-layout">
+    <div class="card keys-list">
+        <form class="search" @onsubmit="Search">
+            <label class="field grow">
+                <Icon Name="search" Size="16" />
+                <input class="mono" placeholder="pattern, e.g. user:*" aria-label="Key pattern" data-testid="pattern" @bind="_pattern" />
+            </label>
+            <button class="btn btn-primary" type="submit">Scan</button>
+            <button class="btn" type="button" data-testid="new-key" @onclick="() => { _creating = true; _selected = null; _detail = null; }"><Icon Name="plus" Size="16" /> New key</button>
+        </form>
+
+        @if (_error is not null)
+        {
+            <div class="alert" data-testid="keys-error">@_error</div>
+        }
+
+        <table class="table selectable" data-testid="key-table">
+            <thead><tr><th>Key</th><th>Type</th><th class="num">TTL</th></tr></thead>
+            <tbody>
+                @foreach (var row in _rows)
+                {
+                    <tr class="@(row.Key == _selected ? "selected" : "")" @onclick="() => SelectAsync(row.Key)">
+                        <td class="mono key-cell" title="@row.Key">@row.Key</td>
+                        <td><TypeBadge Type="@row.Type" /></td>
+                        <td class="num">@KeyBrowser.FormatTtl(row.Ttl)</td>
+                    </tr>
+                }
+                @if (_rows.Count == 0 && !_loading)
+                {
+                    <tr><td colspan="3" class="muted empty">No keys match <span class="mono">@_pattern</span>.</td></tr>
+                }
+            </tbody>
+        </table>
+        <div class="list-foot">
+            <span class="muted">@_rows.Count keys shown@(_cursor == "0" ? "" : " · more available")</span>
+            @if (_cursor != "0")
+            {
+                <button class="btn" data-testid="load-more" @onclick="LoadMore">Load more</button>
+            }
+        </div>
+    </div>
+
+    <div class="card detail" data-testid="detail">
+        @if (_creating)
+        {
+            <div class="card-head"><h2>New key</h2><button class="icon-btn" title="Close" @onclick="() => _creating = false"><Icon Name="close" Size="16" /></button></div>
+            <form class="stack" @onsubmit="CreateAsync">
+                <label>Type
+                    <select @bind="_newType" data-testid="new-type">
+                        @foreach (var t in new[] { "string", "list", "hash", "set", "zset" })
+                        {
+                            <option value="@t">@t</option>
+                        }
+                    </select>
+                </label>
+                <label>Key <input class="mono" @bind="_newKey" data-testid="new-key-name" required /></label>
+                @if (_newType is "hash" or "zset")
+                {
+                    <label>@(_newType == "hash" ? "Field" : "Member") <input class="mono" @bind="_newName" data-testid="new-key-field" /></label>
+                }
+                @if (_newType != "set")
+                {
+                    <label>@(_newType == "zset" ? "Score" : "Value") <input class="mono" @bind="_newValue" data-testid="new-key-value" /></label>
+                }
+                else
+                {
+                    <label>Member <input class="mono" @bind="_newName" data-testid="new-key-field" /></label>
+                }
+                <button class="btn btn-primary" type="submit" data-testid="create">Create</button>
+            </form>
+        }
+        else if (_detail is null)
+        {
+            <div class="placeholder muted">Select a key to view and edit its value.</div>
+        }
+        else
+        {
+            <div class="card-head">
+                <div class="detail-title">
+                    <h2 class="mono" title="@_detail.Key">@_detail.Key</h2>
+                    <TypeBadge Type="@_detail.Type" />
+                </div>
+                <button class="icon-btn" title="Close" @onclick="() => { _selected = null; _detail = null; }"><Icon Name="close" Size="16" /></button>
+            </div>
+            <div class="detail-meta">
+                <span>@SizeText</span>
+                <span>TTL: <strong data-testid="ttl">@(_detail.Ttl < 0 ? "no expiry" : KeyBrowser.FormatTtl(_detail.Ttl))</strong></span>
+            </div>
+            <div class="detail-actions">
+                <form class="inline" @onsubmit="ApplyTtlAsync">
+                    <input type="number" min="0" placeholder="seconds" aria-label="TTL in seconds" data-testid="ttl-input" @bind="_ttlInput" />
+                    <button class="btn" type="submit" data-testid="set-ttl">Set TTL</button>
+                </form>
+                @if (_detail.Ttl >= 0)
+                {
+                    <button class="btn" data-testid="persist" @onclick="() => SetTtlAsync(0)">Persist</button>
+                }
+                <span class="spacer"></span>
+                <button class="btn btn-danger-outline" data-testid="delete" @onclick="() => _confirmDelete = true"><Icon Name="trash" Size="16" /> Delete</button>
+            </div>
+
+            @if (_detail.Type == "string")
+            {
+                <textarea class="mono value-edit" rows="8" data-testid="string-value" @bind="_stringValue"></textarea>
+                <div class="row-end"><button class="btn btn-primary" data-testid="save-string" disabled="@(_stringValue == _detail.StringValue)" @onclick="SaveStringAsync">Save</button></div>
+            }
+            else if (_detail.Type is "list" or "hash" or "set" or "zset")
+            {
+                <table class="table compact entries" data-testid="entries">
+                    <thead>
+                        <tr>
+                            <th>@NameHeader</th>
+                            @if (_detail.Type != "set") { <th>@ValueHeader</th> }
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var e in _edits)
+                        {
+                            <tr>
+                                <td class="mono">@e.Name</td>
+                                @if (_detail.Type != "set")
+                                {
+                                    <td><input class="mono cell-input" @bind="e.Value" @bind:event="oninput" aria-label="Value of @e.Name" /></td>
+                                }
+                                <td class="row-actions">
+                                    @if (_detail.Type != "set" && e.Value != e.Original)
+                                    {
+                                        <button class="btn btn-small btn-primary" @onclick="() => UpdateAsync(e)">Save</button>
+                                    }
+                                    <button class="icon-btn" title="Remove" @onclick="() => RemoveAsync(e)"><Icon Name="trash" Size="15" /></button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                @if (_detail.Truncated)
+                {
+                    <p class="muted">Showing the first @_detail.Entries.Count of @_detail.Length.</p>
+                }
+                <form class="add-row" @onsubmit="AddAsync">
+                    @if (_detail.Type is "hash" or "set" or "zset")
+                    {
+                        <input class="mono" placeholder="@NameHeader.ToLowerInvariant()" aria-label="New @NameHeader" data-testid="add-name" @bind="_addName" />
+                    }
+                    @if (_detail.Type != "set")
+                    {
+                        <input class="mono" placeholder="@ValueHeader.ToLowerInvariant()" aria-label="New @ValueHeader" data-testid="add-value" @bind="_addValue" />
+                    }
+                    <button class="btn" type="submit" data-testid="add"><Icon Name="plus" Size="16" /> @(_detail.Type == "list" ? "Push" : "Add")</button>
+                </form>
+            }
+            else
+            {
+                <p class="muted">Viewing @_detail.Type values is not supported.</p>
+            }
+        }
+    </div>
+</div>
+
+<ConfirmDialog Open="_confirmDelete" Title="Delete key?" OnClose="OnDeleteClosed">
+    <span class="mono">@_selected</span> and its value will be removed. This cannot be undone.
+</ConfirmDialog>
+
+@code {
+    private sealed class EditRow(string name, string value)
+    {
+        public string Name { get; } = name;
+        public string Original { get; set; } = value;
+        public string Value { get; set; } = value;
+    }
+
+    private string _pattern = "*";
+    private string _cursor = "0";
+    private List<KeyRow> _rows = [];
+    private bool _loading;
+    private string? _error;
+    private string? _selected;
+    private KeyDetail? _detail;
+    private string _stringValue = "";
+    private List<EditRow> _edits = [];
+    private string _addName = "", _addValue = "";
+    private long? _ttlInput;
+    private bool _confirmDelete;
+    private bool _creating;
+    private string _newType = "string", _newKey = "", _newName = "", _newValue = "";
+
+    protected override Task OnInitializedAsync() => Search();
+
+    protected override async Task OnServerChangedAsync()
+    {
+        _selected = null;
+        _detail = null;
+        await Search();
+    }
+
+    private string NameHeader => _detail?.Type switch { "list" => "Index", "hash" => "Field", _ => "Member" };
+
+    private string ValueHeader => _detail?.Type == "zset" ? "Score" : "Value";
+
+    private string SizeText => _detail!.Type switch
+    {
+        "string" => Format.Bytes(_detail.Length),
+        "list" => $"{_detail.Length:N0} items",
+        "hash" => $"{_detail.Length:N0} fields",
+        _ => $"{_detail.Length:N0} members",
+    };
+
+    private async Task Search()
+    {
+        _rows = [];
+        _cursor = "0";
+        await ScanAsync();
+    }
+
+    private Task LoadMore() => ScanAsync();
+
+    private async Task ScanAsync()
+    {
+        _loading = true;
+        _error = await TryAsync(async c =>
+        {
+            var page = await KeyBrowser.ScanAsync(c, _pattern, _cursor);
+            _cursor = page.Cursor;
+            var known = _rows.Select(r => r.Key).ToHashSet(StringComparer.Ordinal);
+            _rows.AddRange(page.Keys.Where(k => known.Add(k.Key)));
+        });
+        _loading = false;
+    }
+
+    private async Task SelectAsync(string key)
+    {
+        _creating = false;
+        _selected = key;
+        await ReloadAsync();
+    }
+
+    private async Task ReloadAsync()
+    {
+        if (_selected is null) return;
+        var key = _selected;
+        _error = await TryAsync(async c => _detail = await KeyBrowser.LoadAsync(c, key));
+        if (_detail is null)
+        {
+            _rows.RemoveAll(r => r.Key == key);
+            _selected = null;
+            return;
+        }
+
+        _stringValue = _detail.StringValue ?? "";
+        _edits = _detail.Entries.Select(e => new EditRow(e.Name, e.Value)).ToList();
+        int i = _rows.FindIndex(r => r.Key == key);
+        var row = new KeyRow(key, _detail.Type, _detail.Ttl);
+        if (i >= 0) _rows[i] = row;
+        else _rows.Insert(0, row);
+    }
+
+    private async Task Mutate(Func<IRedisClient, Task> action)
+    {
+        var error = await TryAsync(action);
+        await ReloadAsync(); // show what the server holds now, whether or not the change was applied
+        _error = error ?? _error;
+    }
+
+    private Task SaveStringAsync() => Mutate(c => KeyBrowser.SetStringAsync(c, _selected!, _stringValue));
+
+    private Task UpdateAsync(EditRow e) => Mutate(c => KeyBrowser.UpdateAsync(c, _detail!.Type, _selected!, e.Name, e.Value));
+
+    private Task RemoveAsync(EditRow e) => Mutate(c => KeyBrowser.RemoveAsync(c, _detail!.Type, _selected!, e.Name));
+
+    private async Task AddAsync()
+    {
+        await Mutate(c => KeyBrowser.AddAsync(c, _detail!.Type, _selected!, _addName, _addValue));
+        if (_error is null) _addName = _addValue = "";
+    }
+
+    private async Task ApplyTtlAsync()
+    {
+        if (_ttlInput is { } s) await SetTtlAsync(s);
+        _ttlInput = null;
+    }
+
+    private Task SetTtlAsync(long seconds) => Mutate(c => KeyBrowser.SetTtlAsync(c, _selected!, seconds));
+
+    private async Task OnDeleteClosed(bool confirmed)
+    {
+        _confirmDelete = false;
+        if (!confirmed || _selected is null) return;
+        var key = _selected;
+        _error = await TryAsync(c => KeyBrowser.DeleteAsync(c, key));
+        if (_error is not null) return;
+        _rows.RemoveAll(r => r.Key == key);
+        _selected = null;
+        _detail = null;
+    }
+
+    private async Task CreateAsync()
+    {
+        if (string.IsNullOrEmpty(_newKey))
+        {
+            _error = "A key name is required";
+            return;
+        }
+
+        var key = _newKey;
+        _error = await TryAsync(c => KeyBrowser.CreateAsync(c, _newType, key, _newName, _newValue));
+        if (_error is not null) return;
+        _creating = false;
+        _newKey = _newName = _newValue = "";
+        await SelectAsync(key);
+    }
+}

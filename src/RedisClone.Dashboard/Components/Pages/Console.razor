@@ -1,0 +1,135 @@
+@page "/console"
+@inherits DashboardPage
+@implements IAsyncDisposable
+
+<PageTitle>Console · redis-clone</PageTitle>
+
+<div class="page-head">
+    <h1>Console</h1>
+    <span class="muted">Runs on its own connection, so SELECT and MULTI behave as in redis-cli · ↑/↓ for history · <span class="mono">clear</span> empties the screen</span>
+</div>
+
+<div class="terminal" data-testid="terminal">
+    <div class="terminal-bar">
+        <span class="dots"><i></i><i></i><i></i></span>
+        <span class="mono">@Session.Endpoint</span>
+    </div>
+    @* column-reverse keeps the scroll pinned to the newest entry; the inner div keeps reading order top-down. *@
+    <div class="terminal-body">
+        <div data-testid="terminal-output">
+            @if (_lines.Count == 0)
+            {
+                <div class="term-hint">Type a command, e.g. <span>SET greeting "hello world"</span> or <span>INFO keyspace</span>.</div>
+            }
+            @foreach (var line in _lines)
+            {
+                <div class="term-entry">
+                    <div class="term-cmd"><span class="prompt">@line.Endpoint&gt;</span> @line.Command</div>
+                    <pre class="term-reply @(line.IsError ? "err" : "")">@line.Reply</pre>
+                </div>
+            }
+        </div>
+    </div>
+    <form class="terminal-input" @onsubmit="RunAsync">
+        <span class="prompt">@Session.Endpoint&gt;</span>
+        <input class="mono" autocomplete="off" spellcheck="false" aria-label="Command" data-testid="command-input"
+               @bind="_input" @bind:event="oninput" @onkeydown="OnKeyDown" disabled="@_busy" />
+    </form>
+</div>
+
+@code {
+    private sealed record Line(string Endpoint, string Command, string Reply, bool IsError);
+
+    private const int MaxLines = 200;
+    private readonly List<Line> _lines = [];
+    private readonly List<string> _history = [];
+    private int _historyIndex;
+    private string _input = "";
+    private bool _busy;
+    private IRedisClient? _client;
+
+    /// <summary>Commands typed so far, oldest first.</summary>
+    internal IReadOnlyList<string> History => _history;
+
+    protected override async Task OnServerChangedAsync() => await CloseAsync();
+
+    private async Task RunAsync()
+    {
+        var text = _input.Trim();
+        _input = "";
+        if (text.Length == 0) return;
+        if (_history.Count == 0 || _history[^1] != text) _history.Add(text);
+        _historyIndex = _history.Count;
+
+        if (text.Equals("clear", StringComparison.OrdinalIgnoreCase))
+        {
+            _lines.Clear();
+            return;
+        }
+
+        if (!CommandLine.TrySplit(text, out var args, out var parseError))
+        {
+            Add(text, parseError!, true);
+            return;
+        }
+
+        if (CommandLine.Rejection(args) is { } rejection)
+        {
+            Add(text, rejection, true);
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            _client ??= await Session.OpenClientAsync();
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var reply = await _client.ExecuteAsync(args, cts.Token);
+            Add(text, ReplyFormatter.Format(reply), reply.Type is RespPrefix.Error or RespPrefix.BlobError);
+            if (args[0].Equals("QUIT", StringComparison.OrdinalIgnoreCase)) await CloseAsync();
+        }
+        catch (Exception ex)
+        {
+            Add(text, $"(error) {ex.Message}", true);
+            await CloseAsync(); // the connection may be out of step: start fresh next time
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void Add(string command, string reply, bool isError)
+    {
+        _lines.Add(new Line(Session.Endpoint, command, reply, isError));
+        if (_lines.Count > MaxLines) _lines.RemoveAt(0);
+    }
+
+    private void OnKeyDown(KeyboardEventArgs e)
+    {
+        if (_history.Count == 0) return;
+        if (e.Key == "ArrowUp")
+        {
+            _historyIndex = Math.Max(0, _historyIndex - 1);
+            _input = _history[_historyIndex];
+        }
+        else if (e.Key == "ArrowDown")
+        {
+            _historyIndex = Math.Min(_history.Count, _historyIndex + 1);
+            _input = _historyIndex == _history.Count ? "" : _history[_historyIndex];
+        }
+    }
+
+    private async Task CloseAsync()
+    {
+        var c = _client;
+        _client = null;
+        if (c is not null) await c.DisposeAsync();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        base.Dispose();
+        await CloseAsync();
+    }
+}

@@ -1,0 +1,24 @@
+@if (Open)
+{
+    <div class="modal-backdrop" @onclick="Cancel"></div>
+    <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title">
+        <h3 id="confirm-title">@Title</h3>
+        <p>@ChildContent</p>
+        <div class="modal-actions">
+            <button class="btn" @onclick="Cancel">Cancel</button>
+            <button class="btn btn-danger" data-testid="confirm" @onclick="Confirm">@ConfirmText</button>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public string Title { get; set; } = "Are you sure?";
+    [Parameter] public string ConfirmText { get; set; } = "Delete";
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public EventCallback<bool> OnClose { get; set; }
+
+    private Task Cancel() => OnClose.InvokeAsync(false);
+
+    private Task Confirm() => OnClose.InvokeAsync(true);
+}

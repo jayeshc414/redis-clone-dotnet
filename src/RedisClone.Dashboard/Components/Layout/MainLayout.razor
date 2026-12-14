@@ -1,0 +1,117 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject DashboardSession Session
+
+<div class="shell">
+    <aside class="sidebar">
+        <div class="logo">
+            <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">
+                <rect width="32" height="32" rx="8" fill="#D92D20" />
+                <path d="M8 11.5 16 8l8 3.5-8 3.5z" fill="#fff" />
+                <path d="m8 16 8 3.5 8-3.5M8 20.5l8 3.5 8-3.5" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round" />
+            </svg>
+            <div>
+                <div class="logo-name">redis-clone</div>
+                <div class="logo-sub">dashboard</div>
+            </div>
+        </div>
+        <nav class="nav">
+            <NavLink href="" Match="NavLinkMatch.All"><Icon Name="overview" /><span>Overview</span></NavLink>
+            <NavLink href="keys"><Icon Name="keys" /><span>Keys</span></NavLink>
+            <NavLink href="console"><Icon Name="console" /><span>Console</span></NavLink>
+            <NavLink href="replication"><Icon Name="replication" /><span>Replication</span></NavLink>
+            <NavLink href="config"><Icon Name="config" /><span>Config</span></NavLink>
+        </nav>
+        <div class="conn" data-testid="connection-box">
+            <div class="conn-head">
+                <span class="status-dot @(Session.Connected ? "up" : Session.Error is null ? "pending" : "down")"></span>
+                <span>@(Session.Connected ? "Connected" : Session.Error is null ? "Connecting…" : "Unreachable")</span>
+            </div>
+            <dl>
+                <dt>Address</dt><dd class="mono">@Session.Endpoint</dd>
+                <dt>Role</dt><dd>@(Session.Connected ? RoleText : "—")</dd>
+                <dt>Mode</dt><dd>@(Session.Connected ? Session.Info.ExecutionMode : "—")</dd>
+            </dl>
+        </div>
+    </aside>
+
+    <div class="content">
+        <header class="topbar">
+            <div class="picker">
+                <label class="field">
+                    <Icon Name="server" Size="16" />
+                    <select aria-label="Server" data-testid="server-select" value="@Session.Endpoint" @onchange="OnServerChanged">
+                        @foreach (var s in Session.Servers)
+                        {
+                            <option value="@s">@s</option>
+                        }
+                    </select>
+                </label>
+                <form class="add-server" @onsubmit="AddServer">
+                    <input class="mono" placeholder="host:port" aria-label="Add server" data-testid="add-server" @bind="_newServer" />
+                    <button class="btn" type="submit" title="Add and connect"><Icon Name="plus" Size="16" /></button>
+                </form>
+            </div>
+            <div class="refresh">
+                <label class="field">
+                    <Icon Name="clock" Size="16" />
+                    <select aria-label="Refresh interval" data-testid="refresh-select" value="@Session.RefreshSeconds" @onchange="OnRefreshChanged">
+                        @foreach (var s in DashboardSession.RefreshChoices)
+                        {
+                            <option value="@s">@(s == 0 ? "Paused" : $"Every {s}s")</option>
+                        }
+                    </select>
+                </label>
+                <button class="btn" title="Refresh now" @onclick="() => Session.RefreshAsync()"><Icon Name="refresh" Size="16" /></button>
+            </div>
+        </header>
+        @if (_addError is not null)
+        {
+            <div class="alert">@_addError</div>
+        }
+        @if (Session.Error is not null)
+        {
+            <div class="alert" data-testid="connection-error">Cannot reach <span class="mono">@Session.Endpoint</span>: @Session.Error</div>
+        }
+        <main>@Body</main>
+    </div>
+</div>
+
+<div id="blazor-error-ui">
+    The connection to the dashboard was lost. <a href="" class="reload">Reload</a>
+</div>
+
+@code {
+    private string _newServer = "";
+    private string? _addError;
+
+    private string RoleText => Session.Info.IsReplica ? "replica" : "primary";
+
+    protected override void OnInitialized() => Session.Changed += OnChanged;
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        // Only the interactive circuit polls; the prerender pass has no live connection to the browser.
+        if (firstRender && RendererInfo.IsInteractive) Session.Start();
+    }
+
+    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private Task OnServerChanged(ChangeEventArgs e) => Session.SelectServerAsync(e.Value?.ToString() ?? "");
+
+    private void OnRefreshChanged(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), CultureInfo.InvariantCulture, out var s)) Session.SetRefresh(s);
+    }
+
+    private async Task AddServer()
+    {
+        var added = Session.AddServer(_newServer);
+        _addError = added is null ? $"'{_newServer}' is not a valid host:port address" : null;
+        if (added is null) return;
+        _newServer = "";
+        await Session.SelectServerAsync(added);
+    }
+
+    public void Dispose() => Session.Changed -= OnChanged;
+}

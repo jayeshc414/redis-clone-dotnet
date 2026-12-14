@@ -1,0 +1,182 @@
+@page "/replication"
+@inherits DashboardPage
+
+<PageTitle>Replication · redis-clone</PageTitle>
+
+<div class="page-head">
+    <h1>Replication</h1>
+    <span class="muted">Offsets are bytes of the replication stream; lag is how far a replica's acknowledged offset trails its primary</span>
+</div>
+
+@if (_message is not null)
+{
+    <div class="alert @(_messageIsError ? "" : "alert-ok")" data-testid="repl-message">@_message</div>
+}
+
+<section class="nodes" data-testid="nodes">
+    @foreach (var node in Nodes)
+    {
+        <div class="card node @(node.IsPrimary ? "primary" : "")" data-testid="node">
+            <div class="card-head">
+                <div>
+                    <div class="node-role">@(node.IsPrimary ? "Primary" : "Replica")@(node.IsCurrent ? " · this server" : "")</div>
+                    <h2 class="mono">@node.Endpoint</h2>
+                </div>
+                <span class="pill @(node.Healthy ? "ok" : "warn")">@node.State</span>
+            </div>
+            <dl class="kv">
+                <dt>Offset</dt><dd class="mono" data-testid="offset">@node.Offset.ToString("N0", CultureInfo.InvariantCulture)</dd>
+                @if (!node.IsPrimary)
+                {
+                    <dt>Lag</dt>
+                    <dd data-testid="lag">@node.LagBytes.ToString("N0", CultureInfo.InvariantCulture) bytes@(node.LagSeconds is { } s ? $" · {s} s since ack" : "")</dd>
+                }
+                else
+                {
+                    <dt>Replicas</dt><dd>@(Nodes.Count - 1)</dd>
+                }
+            </dl>
+            @if (!node.IsPrimary)
+            {
+                <div class="row-end">
+                    <button class="btn" data-testid="promote" @onclick="() => PromoteAsync(node.Endpoint)">Promote to primary</button>
+                </div>
+            }
+        </div>
+    }
+</section>
+
+<div class="card add-replica">
+    <div class="card-head"><h2>Add replica</h2></div>
+    <p class="muted">Sends <span class="mono">REPLICAOF @PrimaryAddress.Replace(":", " ")</span> to the server you name. It drops its data and does a full sync from the primary.</p>
+    <form class="inline" @onsubmit="AddReplicaAsync">
+        <label class="field grow"><Icon Name="server" Size="16" /><input class="mono" placeholder="replica host:port" aria-label="Replica address" data-testid="replica-address" @bind="_replica" /></label>
+        <label class="field grow"><span class="muted">primary as the replica sees it</span><input class="mono" aria-label="Primary address" data-testid="primary-address" @bind="_primaryOverride" placeholder="@PrimaryEndpoint" /></label>
+        <button class="btn btn-primary" type="submit" data-testid="add-replica">Add replica</button>
+    </form>
+</div>
+
+@code {
+    private sealed record Node(string Endpoint, bool IsPrimary, bool IsCurrent, long Offset, long LagBytes, long? LagSeconds, string State, bool Healthy);
+
+    private string _replica = "";
+    private string _primaryOverride = "";
+    private string? _message;
+    private bool _messageIsError;
+    private InfoSnapshot? _primaryInfo;
+
+    private InfoSnapshot Info => Session.Info;
+
+    /// <summary>The primary of the current topology: this server, or the one it replicates from.</summary>
+    private string PrimaryEndpoint => Info.IsReplica && Info.MasterHost.Length > 0 ? Endpoints.Format(Info.MasterHost, Info.MasterPort) : Session.Endpoint;
+
+    private string PrimaryAddress => string.IsNullOrWhiteSpace(_primaryOverride) ? PrimaryEndpoint : _primaryOverride.Trim();
+
+    private List<Node> Nodes
+    {
+        get
+        {
+            var nodes = new List<Node>();
+            if (!Session.Connected) return nodes;
+            if (!Info.IsReplica)
+            {
+                nodes.Add(new Node(Session.Endpoint, true, true, Info.ReplicationOffset, 0, null, "online", true));
+                foreach (var r in Info.Replicas)
+                {
+                    long lag = Math.Max(0, Info.ReplicationOffset - r.Offset);
+                    nodes.Add(new Node(r.Endpoint, false, false, r.Offset, lag, r.LagSeconds, r.State, r.State == "online"));
+                }
+            }
+            else
+            {
+                var primary = _primaryInfo;
+                long primaryOffset = primary?.ReplicationOffset ?? 0;
+                nodes.Add(new Node(PrimaryEndpoint, true, false, primaryOffset, 0, null, primary is null ? "unknown" : "online", primary is not null));
+                long lag = primary is null ? 0 : Math.Max(0, primaryOffset - Info.ReplicationOffset);
+                nodes.Add(new Node(Session.Endpoint, false, true, Info.ReplicationOffset, lag, Info.MasterLastIoSecondsAgo,
+                    Info.MasterLinkUp ? "link up" : "link down", Info.MasterLinkUp));
+                if (primary is not null)
+                {
+                    foreach (var r in primary.Replicas)
+                    {
+                        if (nodes.Any(n => n.Endpoint == r.Endpoint) || IsSelf(r)) continue;
+                        nodes.Add(new Node(r.Endpoint, false, false, r.Offset, Math.Max(0, primaryOffset - r.Offset), r.LagSeconds, r.State, r.State == "online"));
+                    }
+                }
+            }
+
+            return nodes;
+        }
+    }
+
+    private bool IsSelf(ReplicaInfo r) => Endpoints.Parse(Session.Endpoint).Port == r.Port && r.Ip is "127.0.0.1" or "::1";
+
+    protected override Task OnInitializedAsync() => OnPolledAsync();
+
+    protected override async Task OnPolledAsync()
+    {
+        if (!Info.IsReplica || Info.MasterHost.Length == 0)
+        {
+            _primaryInfo = null;
+            return;
+        }
+
+        try
+        {
+            var client = await Session.GetClientAsync(PrimaryEndpoint);
+            _primaryInfo = InfoSnapshot.Parse((await client.ExecuteAsync("INFO", "replication")).AsString());
+        }
+        catch (Exception)
+        {
+            _primaryInfo = null; // the primary is down or unreachable from the dashboard
+        }
+    }
+
+    private async Task AddReplicaAsync()
+    {
+        if (!Endpoints.TryNormalize(_replica, out var replica))
+        {
+            Show($"'{_replica}' is not a valid host:port address", true);
+            return;
+        }
+
+        if (!Endpoints.TryNormalize(PrimaryAddress, out var primary))
+        {
+            Show($"'{PrimaryAddress}' is not a valid primary address", true);
+            return;
+        }
+
+        var (host, port) = Endpoints.Parse(primary);
+        await RunOnAsync(replica, ["REPLICAOF", host, port.ToString(CultureInfo.InvariantCulture)], $"{replica} now replicates {primary}");
+        if (!_messageIsError)
+        {
+            Session.AddServer(replica);
+            _replica = "";
+        }
+    }
+
+    private Task PromoteAsync(string endpoint) =>
+        RunOnAsync(endpoint, ["REPLICAOF", "NO", "ONE"], $"{endpoint} is now a primary");
+
+    private async Task RunOnAsync(string endpoint, string[] command, string success)
+    {
+        try
+        {
+            var client = await Session.GetClientAsync(endpoint);
+            await client.CheckedAsync(command);
+            Show(success, false);
+        }
+        catch (Exception ex)
+        {
+            Show($"{string.Join(' ', command)} on {endpoint} failed: {ex.Message}", true);
+        }
+
+        await Session.RefreshAsync();
+    }
+
+    private void Show(string message, bool isError)
+    {
+        _message = message;
+        _messageIsError = isError;
+    }
+}

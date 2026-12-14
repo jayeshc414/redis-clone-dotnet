@@ -15,6 +15,7 @@ Each milestone ends with: tests passing locally, a green GitHub Actions run, and
 | M7 ✅ | Native AOT and Docker | AOT publish, startup time and RSS measurements, chiseled/distroless image, CI image build | Image under 30 MB, CI builds it, smoke test runs against the container |
 | M8 ✅ | Replication (stretch) | `REPLICAOF`, full sync via snapshot, command stream propagation, `INFO replication`, read-only replicas | Integration test: write on primary, read on replica |
 | M9 ✅ | Benchmarks and docs | redis-benchmark comparison against real Redis in Docker, results in `benchmarks/results`, architecture overview, README with numbers | All docs complete |
+| M10 ✅ | Blazor dashboard | `src/RedisClone.Dashboard` (.NET 10, Interactive Server) over RESP for any Redis-compatible server: server picker and refresh control; Overview (INFO stats, 60 s throughput chart, p50/p99/max latency, top commands), Keys (SCAN search, view/edit every type, TTL, delete with confirm), Console, Replication (offset/lag cards, REPLICAOF, promote), Config (execution mode, AOF/fsync, save rule, BGSAVE, BGREWRITEAOF) | bUnit component tests, integration tests against real servers, coverage in CI, published-app smoke test, README screenshots and Mac run steps |
 
 ## Cross-cutting rules
 

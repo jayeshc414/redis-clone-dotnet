@@ -9,6 +9,7 @@
               <Include>
                 <ModulePath>.*RedisClone\.Core\.dll$</ModulePath>
                 <ModulePath>.*redis-clone\.dll$</ModulePath>
+                <ModulePath>.*redis-clone-dashboard\.dll$</ModulePath>
               </Include>
             </ModulePaths>
           </CodeCoverage>

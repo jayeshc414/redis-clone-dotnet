@@ -32,6 +32,17 @@ jobs:
           --coverage --coverage-output-format cobertura
           --coverage-settings coverage.runsettings
           --report-trx --results-directory ${{ github.workspace }}/TestResults
+      - name: Dashboard smoke test (published Blazor app against a live server)
+        run: |
+          dotnet publish src/RedisClone.Dashboard -c Release --no-restore -o out/dashboard
+          mkdir -p "$RUNNER_TEMP/dash"
+          dotnet src/RedisClone.Server/bin/Release/net10.0/redis-clone.dll --port 6400 --dir "$RUNNER_TEMP/dash" &
+          (cd out/dashboard && dotnet redis-clone-dashboard.dll --urls http://127.0.0.1:5080 --Dashboard:Servers:0=127.0.0.1:6400) &
+          for _ in $(seq 100); do curl -sf http://127.0.0.1:5080/ -o page.html && break; sleep 0.2; done
+          grep -q "127.0.0.1:6400" page.html
+          curl -sf -o /dev/null http://127.0.0.1:5080/_framework/blazor.web.js
+          curl -sf -o /dev/null http://127.0.0.1:5080/fonts/inter-latin-400-normal.woff2
+          redis-cli -p 6400 shutdown nosave
       - name: Coverage report
         if: always()
         uses: danielpalme/ReportGenerator-GitHub-Action@5
@@ -39,7 +50,7 @@ jobs:
           reports: TestResults/*.cobertura.xml
           targetdir: TestResults/coverage-report
           reporttypes: HtmlInline;MarkdownSummaryGithub;Badges
-          assemblyfilters: '-RedisClone.Tests;-RedisClone.Benchmarks'
+          assemblyfilters: '-RedisClone.Tests;-RedisClone.Dashboard.Tests;-RedisClone.Benchmarks'
       - name: Publish coverage summary
         if: always()
         run: test -f TestResults/coverage-report/SummaryGithub.md && cat TestResults/coverage-report/SummaryGithub.md >> "$GITHUB_STEP_SUMMARY" || true

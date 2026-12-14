@@ -1,0 +1,20 @@
+@page "/error"
+@using System.Diagnostics
+@using Microsoft.AspNetCore.Http
+
+<PageTitle>Error · redis-clone</PageTitle>
+
+<div class="card">
+    <h2>Something went wrong</h2>
+    <p class="muted">The dashboard hit an unexpected error while handling this request.</p>
+    @if (RequestId is not null)
+    {
+        <p class="muted small">Request id: <span class="mono">@RequestId</span></p>
+    }
+</div>
+
+@code {
+    [CascadingParameter] private HttpContext? HttpContext { get; set; }
+
+    private string? RequestId => Activity.Current?.Id ?? HttpContext?.TraceIdentifier;
+}

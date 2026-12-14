@@ -1,0 +1,51 @@
+@* Line icons (24×24, 1.75 stroke) for the navigation and buttons. *@
+<svg class="icon @Class" viewBox="0 0 24 24" width="@Size" height="@Size" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    @switch (Name)
+    {
+        case "overview":
+            <path d="M3 12h4l3-8 4 16 3-8h4" />
+            break;
+        case "keys":
+            <circle cx="8" cy="15" r="4" /><path d="M10.8 12.2 20 3M16 7l3 3M14 9l2 2" />
+            break;
+        case "console":
+            <rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 9 3 3-3 3M13 15h4" />
+            break;
+        case "replication":
+            <circle cx="6" cy="6" r="2.5" /><circle cx="18" cy="6" r="2.5" /><circle cx="12" cy="18" r="2.5" /><path d="M8 7.5 11 16M16 7.5 13 16M8.5 6h7" />
+            break;
+        case "config":
+            <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" /><circle cx="16" cy="6" r="2" /><circle cx="10" cy="12" r="2" /><circle cx="18" cy="18" r="2" />
+            break;
+        case "refresh":
+            <path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" />
+            break;
+        case "search":
+            <circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2" />
+            break;
+        case "plus":
+            <path d="M12 5v14M5 12h14" />
+            break;
+        case "trash":
+            <path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />
+            break;
+        case "close":
+            <path d="M6 6l12 12M18 6 6 18" />
+            break;
+        case "clock":
+            <circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" />
+            break;
+        case "server":
+            <rect x="3.5" y="4" width="17" height="7" rx="1.5" /><rect x="3.5" y="13" width="17" height="7" rx="1.5" /><path d="M7 7.5h.01M7 16.5h.01" />
+            break;
+        default:
+            <circle cx="12" cy="12" r="3" />
+            break;
+    }
+</svg>
+
+@code {
+    [Parameter, EditorRequired] public string Name { get; set; } = "";
+    [Parameter] public int Size { get; set; } = 18;
+    [Parameter] public string? Class { get; set; }
+}

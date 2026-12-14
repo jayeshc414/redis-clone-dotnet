@@ -1,0 +1,86 @@
+@page "/"
+@inherits DashboardPage
+
+<PageTitle>Overview · redis-clone</PageTitle>
+
+<div class="page-head">
+    <h1>Overview</h1>
+    @if (Session.Connected)
+    {
+        <span class="muted">@Info.Implementation @Info.Version · up @Format.Duration(Info.UptimeSeconds)</span>
+    }
+</div>
+
+<section class="stats">
+    <StatCard Id="ops" Label="Ops / sec" Value="@Format.Count(Session.OpsPerSec)" Detail="@($"{Format.Count(Info.TotalCommands)} commands total")" />
+    <StatCard Id="clients" Label="Clients" Value="@Info.ConnectedClients.ToString("N0", CultureInfo.InvariantCulture)" Detail="connected" />
+    <StatCard Id="memory" Label="Memory" Value="@Format.Bytes(Info.UsedMemory)" Detail="@($"{Format.Bytes(Info.UsedMemoryRss)} resident")" />
+    <StatCard Id="keys" Label="Keys" Value="@Info.KeyCount.ToString("N0", CultureInfo.InvariantCulture)" Detail="@HitRate" />
+</section>
+
+<section class="grid-2">
+    <div class="card span-2">
+        <div class="card-head">
+            <h2>Throughput</h2>
+            <span class="muted">operations per second, last 60 s</span>
+        </div>
+        <ThroughputChart Points="Session.Throughput" Now="Session.LastRefresh" />
+    </div>
+
+    <div class="card">
+        <div class="card-head">
+            <h2>Latency</h2>
+            <span class="muted">PING round trip from the dashboard, last 60 s</span>
+        </div>
+        <LatencyBars Summary="Session.Latency" />
+    </div>
+
+    <div class="card">
+        <div class="card-head">
+            <h2>Top commands</h2>
+            <span class="muted">by calls since start</span>
+        </div>
+        @if (TopCommands.Count == 0)
+        {
+            <p class="muted">No commands recorded yet.</p>
+        }
+        else
+        {
+            <table class="table compact" data-testid="top-commands">
+                <thead><tr><th>Command</th><th class="num">Calls</th><th class="share-col"></th><th class="num">µs / call</th></tr></thead>
+                <tbody>
+                    @foreach (var c in TopCommands)
+                    {
+                        <tr>
+                            <td class="mono">@c.Name</td>
+                            <td class="num">@Format.Count(c.Calls)</td>
+                            <td class="share-col"><span class="share"><span style="width: @Share(c)"></span></span></td>
+                            <td class="num">@c.UsecPerCall.ToString("0.##", CultureInfo.InvariantCulture)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </div>
+</section>
+
+@code {
+    private InfoSnapshot Info => Session.Info;
+
+    private IReadOnlyList<CommandStat> TopCommands => Info.CommandStats.Take(8).ToList();
+
+    private string HitRate
+    {
+        get
+        {
+            long total = Info.KeyspaceHits + Info.KeyspaceMisses;
+            return total == 0 ? "no lookups yet" : $"{100.0 * Info.KeyspaceHits / total:0.#}% hit rate";
+        }
+    }
+
+    private string Share(CommandStat c)
+    {
+        long max = TopCommands.Count == 0 ? 1 : Math.Max(1, TopCommands[0].Calls);
+        return (100.0 * c.Calls / max).ToString("0.#", CultureInfo.InvariantCulture) + "%";
+    }
+}

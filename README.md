@@ -21,6 +21,8 @@ StackExchange.Redis, `redis-cli` (including `--pipe`, `--scan` and `--replica`) 
 * **Replication**: PSYNC2-style primary/replica with full and partial resync, failover without
   full resync, `WAIT`, read-only replicas.
 * **Shipping**: Native AOT (3.6 MB binary, 12–19 ms startup), 26 MB distroless Docker image.
+* **Dashboard**: a Blazor app for any Redis-compatible server: live throughput and latency, a key
+  browser and editor, a console, replication controls and persistence settings.
 
 ## Quick start
 
@@ -48,6 +50,44 @@ redis-clone --port 6380 --replicaof 127.0.0.1 6379 &   # or: redis-cli -p 6380 R
 redis-cli -p 6379 set k v && redis-cli -p 6379 wait 1 1000 && redis-cli -p 6380 get k
 redis-cli -p 6380 replicaof no one                     # promote
 ```
+
+## Dashboard
+
+`src/RedisClone.Dashboard` is a Blazor Server app that connects to any Redis-compatible server over
+RESP (redis-clone or real Redis). Pick the server and refresh interval in the top bar.
+
+| Overview | Keys |
+|---|---|
+| ![Overview: ops/s, clients, memory, keys, 60 s throughput chart, latency bars, top commands](docs/screenshots/overview.png) | ![Keys: SCAN search, type badges, TTL, hash editor](docs/screenshots/keys.png) |
+| **Console** | **Replication** |
+| ![Console: terminal with history and redis-cli style replies](docs/screenshots/console.png) | ![Replication: primary and replica cards with offset and lag](docs/screenshots/replication.png) |
+| **Config** | **Narrow screens** |
+| ![Config: execution mode, AOF, fsync, snapshot rule, BGSAVE, BGREWRITEAOF](docs/screenshots/config.png) | ![Phone layout: the sidebar stacks above the content](docs/screenshots/narrow.png) |
+
+### Run the server and dashboard on a Mac
+
+```bash
+# once: the .NET 10 SDK (and redis-cli, handy for poking at the server)
+brew install --cask dotnet-sdk
+brew install redis            # optional: only for redis-cli / redis-benchmark
+git clone https://github.com/jayeshc414/redis-clone-dotnet && cd redis-clone-dotnet
+
+# terminal 1: the server (Ctrl+C to stop)
+dotnet run -c Release --project src/RedisClone.Server -- --port 6379 --bind 127.0.0.1
+
+# terminal 2: a replica, if you want something on the Replication page
+dotnet run -c Release --project src/RedisClone.Server -- --port 6380 --bind 127.0.0.1 --replicaof 127.0.0.1 6379
+
+# terminal 3: the dashboard, then open http://localhost:5080
+dotnet run -c Release --project src/RedisClone.Dashboard -- \
+  --urls http://localhost:5080 --Dashboard:Servers:0=localhost:6379 --Dashboard:Servers:1=localhost:6380
+```
+
+`--bind 127.0.0.1` keeps the servers private to your Mac (the default, `0.0.0.0`, listens on every
+interface and makes macOS ask whether to accept incoming connections). Apple Silicon and Intel both work: the server and dashboard run on the
+JIT here. A Native AOT binary for macOS needs `-r osx-arm64` (or `osx-x64`) and the Xcode command-line
+tools. Other settings: `--Dashboard:RefreshSeconds=2`, `--Dashboard:Password=…` (sent with AUTH).
+The dashboard has no login of its own, so keep it on localhost or behind an authenticating proxy.
 
 ## Performance against Redis
 
@@ -98,6 +138,7 @@ Each milestone has a learning note: key concepts, what could break in production
 | M7 Native AOT, Docker | [M7-native-aot-docker](docs/learning/M7-native-aot-docker.md) | [AOT vs JIT](benchmarks/results/m7-aot.md) |
 | M8 replication | [M8-replication](docs/learning/M8-replication.md) | [replication vs Redis](benchmarks/results/m8-replication.md) |
 | M9 benchmarking | [M9-benchmarking](docs/learning/M9-benchmarking.md) | [vs Redis in Docker](benchmarks/results/m9-vs-redis.md) |
+| M10 dashboard | [M10-dashboard](docs/learning/M10-dashboard.md) | [screenshots](docs/screenshots) |
 
 The milestone plan is in [docs/PLAN.md](docs/PLAN.md).
 
@@ -107,7 +148,8 @@ The milestone plan is in [docs/PLAN.md](docs/PLAN.md).
 dotnet test -c Release          # needs redis-server and redis-cli on PATH for the compatibility suites
 ```
 
-337 tests, 90.5% line coverage and 82.9% branch coverage (Microsoft.Testing.Platform code coverage).
+420 tests. Coverage (Microsoft.Testing.Platform code coverage): 90.5% of lines and 82.9% of branches for
+the server, 95.4% of lines and 85.3% of branches for the dashboard.
 
 * **Unit tests**: parser at every byte boundary, skip list invariants, keyspace rehash and SCAN
   guarantees, expiry with a fake clock, snapshot/AOF formats, backlog ring.
@@ -117,8 +159,11 @@ dotnet test -c Release          # needs redis-server and redis-cli on PATH for t
 * **Real clients**: StackExchange.Redis and `redis-cli` suites, including pipe mode and replica mode.
 * **Recovery and replication**: restart and simulated-crash recovery, truncated AOF, full and partial
   resync, failover, replica expiry semantics, all repeated on the sharded executor.
+* **Dashboard**: bUnit component tests against a fake client that records every command, and the same
+  components rendered against real in-process servers (edit keys, transactions in the console, CONFIG
+  SET, add a replica and promote it).
 * **CI** (GitHub Actions): build with warnings as errors, tests with coverage, Native AOT publish and
-  smoke tests (single, sharded, replication), Docker image build with a < 30 MB size gate and a container
+  smoke tests (single, sharded, replication), a published-dashboard smoke test, Docker image build with a < 30 MB size gate and a container
   restart-persistence check.
 
 ## Benchmarks

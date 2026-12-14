@@ -1,0 +1,25 @@
+@* Horizontal bars for round-trip latency percentiles; value at each bar's tip. *@
+<div class="bars" data-testid="latency-bars">
+    @foreach (var (label, value, hint) in Rows)
+    {
+        <div class="bar-row" title="@hint: @Services.Format.Ms(value) over @Summary.Samples samples">
+            <span class="bar-label">@label</span>
+            <span class="bar-track"><span class="bar-fill" style="width: @Pct(value)"></span></span>
+            <span class="bar-value">@(Summary.Samples == 0 ? "—" : Services.Format.Ms(value))</span>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public LatencySummary Summary { get; set; }
+
+    private (string, double, string)[] Rows =>
+    [
+        ("p50", Summary.P50, "Median round trip"),
+        ("p99", Summary.P99, "99th percentile"),
+        ("max", Summary.Max, "Slowest round trip"),
+    ];
+
+    private string Pct(double v) =>
+        (Summary.Max <= 0 ? 0 : Math.Max(1.5, 100 * v / Summary.Max)).ToString("0.#", CultureInfo.InvariantCulture) + "%";
+}

@@ -5,6 +5,9 @@
     <PackageVersion Include="Microsoft.Testing.Extensions.CodeCoverage" Version="18.12.0" />
     <PackageVersion Include="Microsoft.Testing.Extensions.TrxReport" Version="2.5.3" />
     <PackageVersion Include="StackExchange.Redis" Version="3.5.0" />
+    <PackageVersion Include="bunit" Version="2.15.2" />
+    <!-- bunit 2.15.2 brings in 10.0.13, which has advisory GHSA-rqwp-67g9-2w53; pin the patched servicing release. -->
+    <PackageVersion Include="Microsoft.Extensions.Validation" Version="10.0.16" />
     <PackageVersion Include="BenchmarkDotNet" Version="0.15.8" />
   </ItemGroup>
 </Project>

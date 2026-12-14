@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <!-- Razor components and the Blazor host rely on reflection: this app is not trimmed or AOT-compiled. -->
+    <IsAotCompatible>false</IsAotCompatible>
+    <AssemblyName>redis-clone-dashboard</AssemblyName>
+    <RootNamespace>RedisClone.Dashboard</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\RedisClone.Core\RedisClone.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="RedisClone.Dashboard.Tests" />
+  </ItemGroup>
+</Project>

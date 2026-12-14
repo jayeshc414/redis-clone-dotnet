@@ -1,0 +1,147 @@
+@page "/config"
+@inherits DashboardPage
+
+<PageTitle>Config · redis-clone</PageTitle>
+
+<div class="page-head">
+    <h1>Config</h1>
+    <span class="muted">Values come from CONFIG GET; changes are applied with CONFIG SET and last until restart</span>
+</div>
+
+@if (_message is not null)
+{
+    <div class="alert @(_messageIsError ? "" : "alert-ok")" data-testid="config-message">@_message</div>
+}
+
+<section class="grid-2">
+    <div class="card">
+        <div class="card-head"><h2>Execution</h2></div>
+        <dl class="kv">
+            <dt>Mode</dt><dd data-testid="execution-mode">@ModeText</dd>
+            <dt>Shards</dt><dd>@Get("shards", "1")</dd>
+            <dt>Version</dt><dd>@Session.Info.Implementation @Session.Info.Version</dd>
+        </dl>
+        <p class="muted small">The execution mode is chosen at start (<span class="mono">--execution-mode single|sharded</span>) and cannot change at runtime.</p>
+    </div>
+
+    <div class="card">
+        <div class="card-head"><h2>Append-only file</h2></div>
+        <div class="setting">
+            <div><strong>appendonly</strong><div class="muted small">Log every write to the AOF</div></div>
+            <label class="switch">
+                <input type="checkbox" data-testid="appendonly" checked="@(Get("appendonly") == "yes")" @onchange='e => SetAsync("appendonly", (bool)e.Value! ? "yes" : "no")' />
+                <span></span>
+            </label>
+        </div>
+        <div class="setting">
+            <div><strong>appendfsync</strong><div class="muted small">When the AOF is flushed to disk</div></div>
+            <select data-testid="appendfsync" value="@Get("appendfsync")" @onchange='e => SetAsync("appendfsync", e.Value?.ToString() ?? "")'>
+                @foreach (var v in new[] { "always", "everysec", "no" })
+                {
+                    <option value="@v">@v</option>
+                }
+            </select>
+        </div>
+        <div class="setting">
+            <div><strong>Rewrite</strong><div class="muted small">@AofStatus</div></div>
+            <button class="btn" data-testid="bgrewriteaof" @onclick='() => RunAsync("BGREWRITEAOF")'>BGREWRITEAOF</button>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-head"><h2>Snapshots</h2></div>
+        <div class="setting column">
+            <div><strong>save</strong><div class="muted small">Pairs of "seconds changes": snapshot after that many seconds if at least that many keys changed. Empty disables.</div></div>
+            <form class="inline" @onsubmit='() => SetAsync("save", _save)'>
+                <input class="mono grow" data-testid="save-rule" @bind="_save" placeholder="3600 1 300 100 60 10000" />
+                <button class="btn" type="submit" data-testid="apply-save">Apply</button>
+            </form>
+        </div>
+        <div class="setting">
+            <div><strong>Snapshot now</strong><div class="muted small">@SaveStatus</div></div>
+            <button class="btn" data-testid="bgsave" @onclick='() => RunAsync("BGSAVE")'>BGSAVE</button>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-head"><h2>All settings</h2><span class="muted">CONFIG GET *</span></div>
+        <div class="config-all">
+            <table class="table compact" data-testid="config-table">
+                <tbody>
+                    @foreach (var (k, v) in _config.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+                    {
+                        <tr><td class="mono">@k</td><td class="mono muted">@v</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+</section>
+
+@code {
+    private Dictionary<string, string> _config = new(StringComparer.OrdinalIgnoreCase);
+    private string _save = "";
+    private string? _message;
+    private bool _messageIsError;
+
+    private string Get(string name, string fallback = "") => _config.TryGetValue(name, out var v) ? v : fallback;
+
+    private string ModeText => Session.Info.ExecutionMode;
+
+    private string AofStatus
+    {
+        get => Session.Info.GetLong("aof_rewrite_in_progress") == 1 ? "Rewrite in progress…"
+            : Session.Info.Get("aof_last_bgrewrite_status") is { Length: > 0 } s ? $"Last rewrite: {s}" : "Compact the AOF in the background";
+    }
+
+    private string SaveStatus
+    {
+        get
+        {
+            var info = Session.Info;
+            if (info.GetLong("rdb_bgsave_in_progress") == 1) return "Snapshot in progress…";
+            long last = info.GetLong("rdb_last_save_time");
+            var changes = info.GetLong("rdb_changes_since_last_save");
+            return last > 0 ? $"Last saved {DateTimeOffset.FromUnixTimeSeconds(last):yyyy-MM-dd HH:mm:ss} UTC · {changes:N0} changes since" : "Write a snapshot in the background";
+        }
+    }
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    protected override Task OnServerChangedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        var error = await TryAsync(async c =>
+        {
+            var reply = await c.CheckedAsync("CONFIG", "GET", "*");
+            var items = reply.Items ?? [];
+            var config = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i + 1 < items.Length; i += 2) config[items[i].AsString() ?? ""] = items[i + 1].AsString() ?? "";
+            _config = config;
+            _save = Get("save");
+        });
+        if (error is not null) Show(error, true);
+    }
+
+    private async Task SetAsync(string name, string value)
+    {
+        var error = await TryAsync(c => c.CheckedAsync("CONFIG", "SET", name, value));
+        Show(error ?? $"{name} set to \"{value}\"", error is not null);
+        await LoadAsync();
+    }
+
+    private async Task RunAsync(string command)
+    {
+        string? reply = null;
+        var error = await TryAsync(async c => reply = (await c.CheckedAsync(command)).AsString());
+        Show(error ?? reply ?? "OK", error is not null);
+        await Session.RefreshAsync();
+    }
+
+    private void Show(string message, bool isError)
+    {
+        _message = message;
+        _messageIsError = isError;
+    }
+}

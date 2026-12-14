@@ -1,0 +1,116 @@
+@* A 60-second line chart of operations per second. Single series, so no legend: the card title names it.
+   The SVG only draws the plot (stretched to the box, strokes kept at 2px with non-scaling-stroke);
+   labels, the end dot and the hover layer are HTML positioned in percent, so text never scales with the width.
+   Hovering a sample's column shows a crosshair, its point and its value without a round trip to the server. *@
+<div class="tchart" role="img" aria-label="@AriaLabel" data-testid="throughput-chart">
+    <div class="tchart-y">
+        @foreach (var tick in Ticks.Reverse())
+        {
+            <span style="top: @Pct(100 - 100 * tick / Max)">@Services.Format.Count(tick)</span>
+        }
+    </div>
+    <div class="tchart-plot">
+        <svg viewBox="0 0 @W @H" preserveAspectRatio="none" aria-hidden="true">
+            @foreach (var tick in Ticks)
+            {
+                <line class="@(tick == 0 ? "baseline" : "grid")" x1="0" x2="@W" y1="@F(Y(tick))" y2="@F(Y(tick))" />
+            }
+            @if (Points.Count > 0)
+            {
+                <path class="area" d="@AreaPath" />
+                <path class="line" d="@LinePath" />
+            }
+        </svg>
+        @if (Points.Count > 0)
+        {
+            var last = Points[^1];
+            <span class="tchart-dot end" style="left: @Pct(XPct(last.At)); top: @Pct(YPct(last.OpsPerSec))"></span>
+            @for (int i = 0; i < Points.Count; i++)
+            {
+                var p = Points[i];
+                double x = XPct(p.At), half = HalfStep(i);
+                <div class="tchart-col" style="left: @Pct(x - half); width: @Pct(half * 2)" title="@Services.Format.Count(p.OpsPerSec) ops/s, @Ago(p.At)">
+                    <span class="tchart-cross"></span>
+                    <span class="tchart-dot" style="top: @Pct(YPct(p.OpsPerSec))"></span>
+                    <span class="tchart-tip @(x > 75 ? "left" : "")" style="top: @Pct(Math.Max(YPct(p.OpsPerSec) - 14, 0))">@Services.Format.Count(p.OpsPerSec) ops/s · @Ago(p.At)</span>
+                </div>
+            }
+        }
+        else
+        {
+            <div class="tchart-empty">Waiting for samples…</div>
+        }
+    </div>
+    <div class="tchart-x">
+        @foreach (var s in new[] { 60, 45, 30, 15, 0 })
+        {
+            <span class="@(s == 60 ? "first" : s == 0 ? "last" : "")" style="left: @Pct(100 - 100 * s / 60.0)">@(s == 0 ? "now" : $"-{s}s")</span>
+        }
+    </div>
+</div>
+
+@code {
+    private const double W = 1000, H = 200;
+
+    [Parameter, EditorRequired] public IReadOnlyList<ThroughputPoint> Points { get; set; } = [];
+
+    /// <summary>Right edge of the time axis; defaults to the newest sample.</summary>
+    [Parameter] public DateTimeOffset? Now { get; set; }
+
+    private DateTimeOffset End => Now ?? (Points.Count > 0 ? Points[^1].At : DateTimeOffset.UnixEpoch);
+
+    private double Max => NiceMax(Points.Count == 0 ? 0 : Points.Max(p => p.OpsPerSec));
+
+    private IEnumerable<double> Ticks => Enumerable.Range(0, 5).Select(i => Max * i / 4);
+
+    private string AriaLabel => Points.Count == 0 ? "No throughput samples yet"
+        : $"Throughput over the last 60 seconds, latest {Services.Format.Count(Points[^1].OpsPerSec)} operations per second, peak {Services.Format.Count(Points.Max(p => p.OpsPerSec))}";
+
+    /// <summary>
+    /// Axis top as four equal steps of 1, 2, 2.5 or 5 × 10ⁿ (at least 1, and 2.5 only from 25 up),
+    /// so every gridline is a whole, clean number.
+    /// </summary>
+    public static double NiceMax(double v)
+    {
+        double raw = Math.Max(v, 4) / 4;
+        double mag = Math.Pow(10, Math.Floor(Math.Log10(raw)));
+        foreach (var m in new[] { 1, 2, 2.5, 5, 10 })
+        {
+            if (m == 2.5 && mag < 10) continue;
+            if (m * mag >= raw) return 4 * m * mag;
+        }
+
+        return 40 * mag;
+    }
+
+    /// <summary>Horizontal position in percent of the plot width.</summary>
+    private double XPct(DateTimeOffset t) =>
+        100 * Math.Clamp(1 - (End - t).TotalSeconds / DashboardSession.Window.TotalSeconds, 0, 1);
+
+    /// <summary>Vertical position in percent of the plot height, from the top.</summary>
+    private double YPct(double v) => 100 - 100 * v / Max;
+
+    private double Y(double v) => H * YPct(v) / 100;
+
+    private double HalfStep(int i)
+    {
+        double x = XPct(Points[i].At);
+        double prev = i > 0 ? x - XPct(Points[i - 1].At) : 1;
+        double next = i < Points.Count - 1 ? XPct(Points[i + 1].At) - x : 1;
+        return Math.Max(0.4, Math.Min(prev, next) / 2);
+    }
+
+    private string LinePath => string.Join(" ", Points.Select((p, i) => $"{(i == 0 ? "M" : "L")}{F(W * XPct(p.At) / 100)},{F(Y(p.OpsPerSec))}"));
+
+    private string AreaPath => $"{LinePath} L{F(W * XPct(Points[^1].At) / 100)},{F(H)} L{F(W * XPct(Points[0].At) / 100)},{F(H)} Z";
+
+    private string Ago(DateTimeOffset t)
+    {
+        var s = (int)Math.Round((End - t).TotalSeconds);
+        return s == 0 ? "now" : $"{s}s ago";
+    }
+
+    private static string Pct(double v) => v.ToString("0.###", CultureInfo.InvariantCulture) + "%";
+
+    private static string F(double v) => v.ToString("0.#", CultureInfo.InvariantCulture);
+}
