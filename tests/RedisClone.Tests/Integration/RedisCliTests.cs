@@ -1,0 +1,70 @@
+using System.Diagnostics;
+using RedisClone.Tests.Support;
+
+namespace RedisClone.Tests.Integration;
+
+/// <summary>Drives the real redis-cli binary against the server. Skipped where redis-cli is not installed.</summary>
+public class RedisCliTests(ServerFixture fx) : IClassFixture<ServerFixture>
+{
+    private static readonly bool Available = File.Exists("/usr/bin/redis-cli") || File.Exists("/usr/local/bin/redis-cli");
+
+    private string Cli(params string[] args)
+    {
+        var psi = new ProcessStartInfo("redis-cli") { RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
+        psi.ArgumentList.Add("-p");
+        psi.ArgumentList.Add(fx.Port.ToString());
+        foreach (var a in args) psi.ArgumentList.Add(a);
+        using var p = Process.Start(psi)!;
+        p.StandardInput.Close();
+        string output = p.StandardOutput.ReadToEnd();
+        p.WaitForExit(10_000);
+        return output.TrimEnd('\n');
+    }
+
+    [Fact]
+    public void Basic_commands()
+    {
+        Assert.SkipUnless(Available, "redis-cli not installed");
+        Assert.Equal("PONG", Cli("PING"));
+        Assert.Equal("OK", Cli("SET", "cli:k", "hello world"));
+        Assert.Equal("hello world", Cli("GET", "cli:k"));
+        Assert.Equal("11", Cli("STRLEN", "cli:k"));
+        Assert.Equal("", Cli("GET", "cli:none"));
+        Assert.StartsWith("ERR unknown command", Cli("NOPE"));
+    }
+
+    [Fact]
+    public void Resp3_mode()
+    {
+        Assert.SkipUnless(Available, "redis-cli not installed");
+        Cli("SET", "cli:r3", "v");
+        Assert.Equal("v", Cli("-3", "GET", "cli:r3"));
+    }
+
+    [Fact]
+    public void Pipe_mode_mass_insert()
+    {
+        Assert.SkipUnless(Available, "redis-cli not installed");
+        var psi = new ProcessStartInfo("redis-cli", ["-p", fx.Port.ToString(), "--pipe"]) { RedirectStandardInput = true, RedirectStandardOutput = true };
+        using var p = Process.Start(psi)!;
+        for (int i = 0; i < 10_000; i++)
+        {
+            p.StandardInput.BaseStream.Write(CommandHarness.Encode("SET", $"cli:mass:{i}", i.ToString()));
+        }
+
+        p.StandardInput.Close();
+        var output = p.StandardOutput.ReadToEnd();
+        p.WaitForExit(30_000);
+        Assert.Contains("errors: 0, replies: 10000", output);
+        Assert.Equal("9999", Cli("GET", "cli:mass:9999"));
+    }
+
+    [Fact]
+    public void Scan_iteration()
+    {
+        Assert.SkipUnless(Available, "redis-cli not installed");
+        for (int i = 0; i < 50; i++) Cli("SET", $"cli:scan:{i}", "v");
+        var keys = Cli("--scan", "--pattern", "cli:scan:*").Split('\n');
+        Assert.Equal(50, keys.Distinct().Count());
+    }
+}

@@ -1,0 +1,82 @@
+using System.Collections.Concurrent;
+using RedisClone.Commands;
+
+namespace RedisClone.Server;
+
+/// <summary>Process-wide state shared by every executor thread. Everything here must be thread-safe.</summary>
+public sealed class ServerState
+{
+    private long _totalConnections;
+    private long _rejectedConnections;
+
+    public ServerState(ServerConfig config, TimeProvider? time = null, CommandTable? commands = null)
+    {
+        Config = config;
+        Time = time ?? TimeProvider.System;
+        Commands = commands ?? CommandTable.CreateDefault();
+        StartedAt = Time.GetUtcNow();
+        RunId = Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(20));
+    }
+
+    public ServerConfig Config { get; }
+
+    /// <summary>Injectable clock: tests swap in a fake one to make expiry deterministic.</summary>
+    public TimeProvider Time { get; }
+
+    public CommandTable Commands { get; }
+
+    public DateTimeOffset StartedAt { get; }
+
+    public string RunId { get; }
+
+    public string Version => "7.2.4";
+
+    public ConcurrentDictionary<long, ClientSession> Clients { get; } = new();
+
+    public long TotalConnections => Interlocked.Read(ref _totalConnections);
+
+    public long RejectedConnections => Interlocked.Read(ref _rejectedConnections);
+
+    /// <summary>The executor, set once the server is constructed.</summary>
+    public ICommandExecutor Executor { get; set; } = null!;
+
+    /// <summary>Hooks invoked from the first executor's periodic tick (persistence, replication).</summary>
+    public List<Action<long>> CronHooks { get; } = [];
+
+    /// <summary>Hook that receives every executed write command (AOF, replication).</summary>
+    public ICommandPropagator? Propagator { get; set; }
+
+    /// <summary>Cleanup run when a client disconnects (unsubscribe, unwatch).</summary>
+    public List<Func<ClientSession, Task>> DisconnectHooks { get; } = [];
+
+    /// <summary>Extra INFO sections contributed by subsystems; the argument says whether a section is wanted.</summary>
+    public List<Func<Func<string, bool>, string?>> InfoProviders { get; } = [];
+
+    /// <summary>Renders "# Replication" for INFO; null means a plain primary with no replicas.</summary>
+    public Func<string>? ReplicationInfo { get; set; }
+
+    /// <summary>Run after CONFIG SET succeeds (e.g. toggling appendonly at runtime).</summary>
+    public List<Action> ConfigChangedHooks { get; } = [];
+
+    /// <summary>Channel registry for pub/sub.</summary>
+    public PubSubHub PubSub { get; } = new();
+
+    public long NowMs => Time.GetUtcNow().ToUnixTimeMilliseconds();
+
+    public void OnClientConnected(ClientSession client)
+    {
+        Interlocked.Increment(ref _totalConnections);
+        Clients[client.Id] = client;
+        client.Authenticated = Config.RequirePass is null;
+    }
+
+    public void OnClientRejected() => Interlocked.Increment(ref _rejectedConnections);
+
+    public void OnClientDisconnected(ClientSession client) => Clients.TryRemove(client.Id, out _);
+}
+
+/// <summary>Receives write commands after they execute, in execution order.</summary>
+public interface ICommandPropagator
+{
+    void Propagate(int db, ReadOnlySpan<ReadOnlyMemory<byte>> args);
+}

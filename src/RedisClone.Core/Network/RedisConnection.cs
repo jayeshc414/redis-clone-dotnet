@@ -1,0 +1,145 @@
+using System.Buffers;
+using System.IO.Pipelines;
+using RedisClone.Protocol;
+using RedisClone.Server;
+
+namespace RedisClone.Network;
+
+/// <summary>
+/// The per-connection loop: read → parse a batch → hand it to the executor → flush replies → release
+/// the input buffer. Works over any <see cref="IDuplexPipe"/>, so tests can drive it with in-memory pipes.
+/// </summary>
+public sealed class RedisConnection
+{
+    /// <summary>Cap on commands per hand-off so one pipelining client cannot monopolise the executor.</summary>
+    public const int MaxCommandsPerBatch = 1024;
+
+    private readonly IDuplexPipe _transport;
+    private readonly ServerState _server;
+    private readonly SemaphoreSlim _writeGate = new(1, 1);
+    private readonly RequestBatch _batch = new();
+    private int _flushScheduled;
+
+    public RedisConnection(IDuplexPipe transport, ClientSession session, ServerState server)
+    {
+        _transport = transport;
+        _server = server;
+        Session = session;
+        session.FlushRequested = ScheduleFlush;
+    }
+
+    public ClientSession Session { get; }
+
+    public async Task RunAsync(CancellationToken cancellationToken)
+    {
+        var input = _transport.Input;
+        try
+        {
+            while (!Session.CloseRequested)
+            {
+                var result = await input.ReadAsync(cancellationToken).ConfigureAwait(false);
+                var buffer = result.Buffer;
+                _batch.Reset();
+
+                string? protocolError = null;
+                bool batchFull = false;
+                while (!buffer.IsEmpty)
+                {
+                    if (_batch.Count >= MaxCommandsPerBatch)
+                    {
+                        batchFull = true;
+                        break;
+                    }
+
+                    var status = CommandParser.TryParse(ref buffer, _batch, out var error);
+                    if (status == ParseStatus.Incomplete) break;
+                    if (status == ParseStatus.Error)
+                    {
+                        protocolError = error;
+                        break;
+                    }
+                }
+
+                if (_batch.Count > 0)
+                {
+                    Session.LastInteractionMs = Environment.TickCount64;
+                    // Arguments point into `buffer`: it must not be released until execution finishes.
+                    await _server.Executor.ExecuteAsync(Session, _batch).ConfigureAwait(false);
+                }
+
+                if (protocolError is not null)
+                {
+                    lock (Session.OutputLock) Session.Writer.WriteError(protocolError);
+                    Session.CloseRequested = true;
+                }
+
+                await FlushAsync().ConfigureAwait(false);
+
+                // Consumed up to what we parsed. If we stopped only because the batch was full, the rest
+                // is not "examined": the next ReadAsync must return immediately instead of waiting for
+                // new bytes.
+                input.AdvanceTo(buffer.Start, batchFull ? buffer.Start : buffer.End);
+
+                if (result.IsCompleted || result.IsCanceled) break;
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (InvalidOperationException) { } // pipe completed under us during shutdown
+        finally
+        {
+            _batch.Dispose();
+            try { await FlushAsync().ConfigureAwait(false); } catch (InvalidOperationException) { } catch (OperationCanceledException) { }
+        }
+    }
+
+    /// <summary>Copies pending replies into the transport and flushes. Serialised by an async gate.</summary>
+    public async ValueTask FlushAsync()
+    {
+        await _writeGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var output = _transport.Output;
+            lock (Session.OutputLock)
+            {
+                if (Session.Output.WrittenCount == 0) return;
+                output.Write(Session.Output.WrittenSpan);
+                Session.Output.Reset();
+            }
+
+            await output.FlushAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeGate.Release();
+        }
+    }
+
+    /// <summary>Called (from any thread) after a push was written to this client's buffer.</summary>
+    private void ScheduleFlush(ClientSession session)
+    {
+        long pending;
+        lock (session.OutputLock) pending = session.Output.WrittenCount;
+        if (pending > _server.Config.PubSubOutputLimit)
+        {
+            // A subscriber that cannot keep up would otherwise grow without bound (client-output-buffer-limit).
+            session.CloseRequested = true;
+            session.CloseConnection?.Invoke(session);
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref _flushScheduled, 1, 0) != 0) return;
+        ThreadPool.UnsafeQueueUserWorkItem(static async state =>
+        {
+            var self = (RedisConnection)state!;
+            Volatile.Write(ref self._flushScheduled, 0);
+            try
+            {
+                await self.FlushAsync().ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // Connection is going away; the read loop handles cleanup.
+            }
+        }, this);
+    }
+}
