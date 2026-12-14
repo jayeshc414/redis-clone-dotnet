@@ -1,5 +1,7 @@
 namespace RedisClone.Storage;
 
+public delegate void KeyTouchedHandler(Database db, ReadOnlySpan<byte> key);
+
 /// <summary>
 /// One logical database (SELECT n). Not thread-safe by design: exactly one executor thread owns it,
 /// which is what lets every operation run without locks.
@@ -19,8 +21,8 @@ public sealed class Database
 
     public KeyTable Keys => _keys;
 
-    /// <summary>Raised after a key is modified or deleted (WATCH, keyspace bookkeeping).</summary>
-    public Action<Database, ReadOnlyMemory<byte>>? KeyTouched { get; set; }
+    /// <summary>Raised after a key is modified or deleted (WATCH). Null when nothing is watched.</summary>
+    public KeyTouchedHandler? KeyTouched { get; set; }
 
     /// <summary>Raised when expiry (lazy or active) deletes a key, so it can be propagated as DEL.</summary>
     public Action<Database, byte[]>? KeyExpired { get; set; }
@@ -107,11 +109,7 @@ public sealed class Database
         _expiring.Remove(e);
     }
 
-    public void Touch(ReadOnlySpan<byte> key)
-    {
-        var handler = KeyTouched;
-        if (handler is not null) handler(this, key.ToArray());
-    }
+    public void Touch(ReadOnlySpan<byte> key) => KeyTouched?.Invoke(this, key);
 
     private void DeleteExpired(RedisEntry e)
     {

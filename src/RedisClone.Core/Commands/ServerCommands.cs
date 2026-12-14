@@ -198,6 +198,7 @@ public static class ServerCommands
     {
         if (!ParseFlushMode(ctx, a)) return;
         ctx.Db.Clear();
+        ctx.Shard.Watches.TouchAll(ctx.Db.Index);
         ctx.Dirty++;
         ctx.Writer.WriteOk();
     }
@@ -205,7 +206,11 @@ public static class ServerCommands
     private static void FlushAll(CommandContext ctx, ReadOnlySpan<ReadOnlyMemory<byte>> a)
     {
         if (!ParseFlushMode(ctx, a)) return;
-        foreach (var db in ctx.Shard.Databases) db.Clear();
+        foreach (var db in ctx.Shard.Databases)
+        {
+            db.Clear();
+            ctx.Shard.Watches.TouchAll(db.Index);
+        }
         ctx.Dirty++;
         ctx.Writer.WriteOk();
     }
@@ -214,6 +219,7 @@ public static class ServerCommands
     {
         var c = ctx.Client;
         c.DbIndex = 0;
+        ctx.Shard.Watches.UnwatchAll(c);
         c.Transaction = null;
         c.Writer.Protocol = 2;
         c.Name = null;

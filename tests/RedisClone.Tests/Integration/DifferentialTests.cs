@@ -63,6 +63,8 @@ public class DifferentialTests(ServerFixture ours, RealRedisFixture real) : ICla
         "sets",
         "zsets",
         "errors",
+        "transactions",
+        "pubsub",
     };
 
     private static readonly Dictionary<string, string[][]> Script = new()
@@ -106,6 +108,17 @@ public class DifferentialTests(ServerFixture ours, RealRedisFixture real) : ICla
             ["GET"], ["SET", "d:e", "v", "EX", "0"], ["SET", "d:e", "v", "EX", "1", "PX", "1"], ["INCR", "d:nope", "x"],
             ["SET", "d:e", "abc"], ["INCR", "d:e"], ["LPUSH", "d:e", "x"], ["ZADD", "d:z2", "NX", "XX", "1", "a"],
             ["EXPIRE", "d:e", "10", "NX", "XX"], ["HSET", "d:h2", "a"], ["SELECT", "99"], ["DEL", "d:e"],
+        ],
+        ["transactions"] =
+        [
+            ["EXEC"], ["DISCARD"], ["MULTI"], ["MULTI"], ["WATCH", "d:t"], ["SET", "d:t", "a"], ["LPUSH", "d:t", "x"], ["INCR", "d:t"],
+            ["EXEC"], ["GET", "d:t"], ["MULTI"], ["SET", "d:t", "b"], ["NOSUCHCMD"], ["EXEC"], ["GET", "d:t"],
+            ["WATCH", "d:t", "d:t2"], ["UNWATCH"], ["MULTI"], ["DISCARD"], ["DEL", "d:t"],
+        ],
+        ["pubsub"] =
+        [
+            ["PUBLISH", "d:none", "x"], ["PUBSUB", "NUMSUB", "d:none"], ["PUBSUB", "CHANNELS", "d:none*"], ["UNSUBSCRIBE"],
+            ["PUNSUBSCRIBE"], ["PUBSUB", "NOPE"],
         ],
     };
 

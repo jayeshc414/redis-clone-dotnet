@@ -101,9 +101,11 @@ public sealed class RedisConnection
             var output = _transport.Output;
             lock (Session.OutputLock)
             {
-                if (Session.Output.WrittenCount == 0) return;
+                // Replies first, then pushes: a SUBSCRIBE confirmation always precedes its messages.
+                if (Session.Output.WrittenCount == 0 && Session.PendingPushBytes == 0) return;
                 output.Write(Session.Output.WrittenSpan);
                 Session.Output.Reset();
+                Session.DrainPushes(output);
             }
 
             await output.FlushAsync().ConfigureAwait(false);
@@ -117,9 +119,7 @@ public sealed class RedisConnection
     /// <summary>Called (from any thread) after a push was written to this client's buffer.</summary>
     private void ScheduleFlush(ClientSession session)
     {
-        long pending;
-        lock (session.OutputLock) pending = session.Output.WrittenCount;
-        if (pending > _server.Config.PubSubOutputLimit)
+        if (session.PendingPushBytes > _server.Config.PubSubOutputLimit)
         {
             // A subscriber that cannot keep up would otherwise grow without bound (client-output-buffer-limit).
             session.CloseRequested = true;

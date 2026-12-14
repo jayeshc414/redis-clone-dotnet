@@ -67,19 +67,47 @@ public sealed class ClientSession : IDisposable
     public TransactionState? Transaction { get; set; }
 
     // ---- Pub/sub ----
-    public HashSet<string> Channels { get; } = new(StringComparer.Ordinal);
-    public HashSet<string> Patterns { get; } = new(StringComparer.Ordinal);
+    public HashSet<byte[]> Channels { get; } = new(Storage.ByteArrayComparer.Instance);
+    public HashSet<byte[]> Patterns { get; } = new(Storage.ByteArrayComparer.Instance);
     public int SubscriptionCount => Channels.Count + Patterns.Count;
 
-    /// <summary>Called from any thread to push data (e.g. a published message) to this client.</summary>
-    public void Push(Action<RespWriter> write)
-    {
-        lock (OutputLock)
-        {
-            write(Writer);
-        }
+    private readonly System.Collections.Concurrent.ConcurrentQueue<byte[]> _pushes = new();
+    private long _pendingPushBytes;
 
+    /// <summary>Bytes of pushes queued but not yet written (client-output-buffer-limit accounting).</summary>
+    public long PendingPushBytes => Interlocked.Read(ref _pendingPushBytes);
+
+    /// <summary>
+    /// Queues a pre-serialised push frame (pub/sub message). Safe from any thread and takes no lock, so
+    /// a publisher never blocks on, or deadlocks with, the subscriber's own command execution.
+    /// </summary>
+    /// <returns>True if the client was not already waiting for a flush: the caller must schedule one
+    /// (via <see cref="RequestPushFlush"/>), typically once after the whole batch, like Redis'
+    /// clients_pending_write list processed in beforeSleep.</returns>
+    public bool EnqueuePush(byte[] frame)
+    {
+        _pushes.Enqueue(frame);
+        Interlocked.Add(ref _pendingPushBytes, frame.Length);
+        return Interlocked.Exchange(ref _pushFlushPending, 1) == 0;
+    }
+
+    private int _pushFlushPending;
+
+    /// <summary>Clears the pending flag, then asks the connection to flush (so no wake-up is lost).</summary>
+    public void RequestPushFlush()
+    {
+        Volatile.Write(ref _pushFlushPending, 0);
         FlushRequested?.Invoke(this);
+    }
+
+    /// <summary>Moves queued pushes into <paramref name="destination"/>; call with <see cref="OutputLock"/> held.</summary>
+    public void DrainPushes(System.Buffers.IBufferWriter<byte> destination)
+    {
+        while (_pushes.TryDequeue(out var frame))
+        {
+            System.Buffers.BuffersExtensions.Write(destination, frame);
+            Interlocked.Add(ref _pendingPushBytes, -frame.Length);
+        }
     }
 
     public void Dispose() => Output.Dispose();

@@ -19,6 +19,18 @@ public sealed class RedisServer : IAsyncDisposable
         State.Executor = config.Mode == ExecutionMode.Single
             ? new SingleThreadExecutor(State)
             : throw new NotSupportedException("sharded mode arrives in M6");
+
+        // A disconnected client must not keep receiving messages or holding WATCHes.
+        State.DisconnectHooks.Add(session =>
+        {
+            State.PubSub.UnsubscribeAll(session, notify: false);
+            return session.Transaction is null
+                ? Task.CompletedTask
+                : State.Executor.RunExclusiveAsync(() =>
+                {
+                    foreach (var shard in State.Executor.Shards) shard.Watches.UnwatchAll(session);
+                });
+        });
     }
 
     public ServerState State { get; }

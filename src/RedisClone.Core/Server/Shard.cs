@@ -27,7 +27,10 @@ public sealed class Shard
         Databases = new Database[server.Config.Databases];
         for (int i = 0; i < Databases.Length; i++) Databases[i] = new Database(i);
         _ctx = new CommandContext(server, this);
+        Watches = new WatchRegistry(Databases);
     }
+
+    public WatchRegistry Watches { get; }
 
     public int Index { get; }
 
@@ -66,6 +69,9 @@ public sealed class Shard
                 if (client.CloseRequested) break;
             }
         }
+
+        // Like Redis' beforeSleep → handleClientsWithPendingWrites: wake each subscriber once per batch.
+        _server.PubSub.FlushPending();
     }
 
     /// <summary>Validates and runs one command (or queues it inside MULTI).</summary>
@@ -155,6 +161,7 @@ public sealed class Shard
     public void Cron()
     {
         long now = _server.NowMs;
+        _server.PubSub.FlushPending(); // safety net for publishes that happened outside a client batch
         // Redis' slow expire cycle may use 25% of each tick.
         var budget = TimeSpan.FromMilliseconds(Math.Max(1, 250.0 / _server.Config.Hz));
         foreach (var db in Databases)
