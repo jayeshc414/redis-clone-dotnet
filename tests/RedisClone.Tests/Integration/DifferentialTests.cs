@@ -75,7 +75,9 @@ public class DifferentialTests(ServerFixture ours, RealRedisFixture real) : ICla
             ["SETRANGE", "d:s", "20", "x"], ["STRLEN", "d:s"], ["SET", "d:n", "10"], ["INCRBY", "d:n", "-20"],
             ["INCRBYFLOAT", "d:n", "0.25"], ["SET", "d:n", "5", "NX"], ["SET", "d:n", "5", "XX", "GET"],
             ["MSETNX", "d:a", "1", "d:n", "2"], ["MGET", "d:a", "d:n", "d:missing"], ["GETDEL", "d:n"], ["EXISTS", "d:n", "d:s", "d:s"],
-            ["OBJECT", "ENCODING", "d:s"], ["DEL", "d:s", "d:a"],
+            ["OBJECT", "ENCODING", "d:s"], ["SET", "d:i", "-12345"], ["OBJECT", "ENCODING", "d:i"], ["SET", "d:i", "007"],
+            ["OBJECT", "ENCODING", "d:i"], ["MSET", "d:i", "99"], ["OBJECT", "ENCODING", "d:i"], ["SET", "d:i", "12345678901234567890"],
+            ["OBJECT", "ENCODING", "d:i"], ["DEL", "d:s", "d:a", "d:i"],
         ],
         ["lists"] =
         [

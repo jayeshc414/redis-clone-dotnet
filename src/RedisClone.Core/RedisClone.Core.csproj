@@ -3,6 +3,9 @@
     <RootNamespace>RedisClone</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="System.IO.Hashing" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="RedisClone.Tests" />
     <InternalsVisibleTo Include="RedisClone.Benchmarks" />
   </ItemGroup>

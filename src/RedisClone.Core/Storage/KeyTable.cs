@@ -296,6 +296,20 @@ public sealed class KeyTable
         return r;
     }
 
+    /// <summary>Calls <paramref name="visit"/> for every entry: a tight loop with no iterator state machine.</summary>
+    public void ForEach<TState>(ref TState state, EntryVisitor<TState> visit)
+    {
+        foreach (var table in (ReadOnlySpan<RedisEntry?[]>)[_t0, _t1])
+        {
+            for (int i = 0; i < table.Length; i++)
+            {
+                for (var e = table[i]; e is not null; e = e.Next) visit(ref state, e);
+            }
+        }
+    }
+
+    public delegate void EntryVisitor<TState>(ref TState state, RedisEntry entry);
+
     /// <summary>Snapshot-safe enumeration (do not mutate while enumerating).</summary>
     public IEnumerable<RedisEntry> Entries()
     {

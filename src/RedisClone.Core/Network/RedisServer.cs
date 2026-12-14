@@ -20,6 +20,15 @@ public sealed class RedisServer : IAsyncDisposable
             ? new SingleThreadExecutor(State)
             : throw new NotSupportedException("sharded mode arrives in M6");
 
+        State.Persistence = new Persistence.PersistenceManager(State);
+        StartupHooks.Add(_ => State.Executor.RunExclusiveAsync(() =>
+        {
+            State.Persistence.Load();
+            Console.WriteLine(State.Persistence.LastLoadSummary);
+        }));
+        ShutdownHooks.Add(_ => State.Executor.RunExclusiveAsync(State.Persistence.Shutdown));
+        State.RequestShutdown = () => _ = Task.Run(StopAsync);
+
         // A disconnected client must not keep receiving messages or holding WATCHes.
         State.DisconnectHooks.Add(session =>
         {
@@ -34,6 +43,11 @@ public sealed class RedisServer : IAsyncDisposable
     }
 
     public ServerState State { get; }
+
+    private readonly TaskCompletionSource _stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Completes when the server has fully stopped (signal or SHUTDOWN command).</summary>
+    public Task Stopped => _stopped.Task;
 
     public IPEndPoint? LocalEndPoint => _listener?.LocalEndPoint as IPEndPoint;
 
@@ -132,16 +146,35 @@ public sealed class RedisServer : IAsyncDisposable
 
     public async Task StopAsync()
     {
-        if (_shutdown.IsCancellationRequested) return;
+        if (_shutdown.IsCancellationRequested)
+        {
+            await _stopped.Task.ConfigureAwait(false);
+            return;
+        }
+
         _shutdown.Cancel();
         _listener?.Close();
         if (_acceptLoop is not null) await _acceptLoop.ConfigureAwait(false);
 
         foreach (var (transport, _) in _connections.Values) transport.Abort();
-        await Task.WhenAll(_connections.Values.Select(c => c.Task)).WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        try
+        {
+            await Task.WhenAll(_connections.Values.Select(c => c.Task)).WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            Console.Error.WriteLine("some connections did not close within 5 s");
+        }
 
-        foreach (var hook in ShutdownHooks) await hook(this).ConfigureAwait(false);
-        State.Executor.Dispose();
+        try
+        {
+            foreach (var hook in ShutdownHooks) await hook(this).ConfigureAwait(false);
+        }
+        finally
+        {
+            State.Executor.Dispose();
+            _stopped.TrySetResult();
+        }
     }
 
     public async ValueTask DisposeAsync()

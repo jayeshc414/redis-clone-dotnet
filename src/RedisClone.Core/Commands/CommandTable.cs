@@ -43,6 +43,7 @@ public sealed class CommandTable
         SortedSetCommands.Register(t);
         PubSubCommands.Register(t);
         TransactionCommands.Register(t);
+        PersistenceCommands.Register(t);
         return t;
     }
 }

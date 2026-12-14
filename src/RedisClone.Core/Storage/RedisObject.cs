@@ -47,6 +47,15 @@ public sealed class RedisString : RedisObject
 
     public RedisString(long value) => _integer = value;
 
+    /// <summary>
+    /// Like Redis' tryObjectEncoding: a value that is a canonical 64-bit integer ("123", not "0123" or
+    /// "+1") is stored as a long. Saves memory and makes a following INCR allocation-free.
+    /// </summary>
+    public static RedisString FromBytes(ReadOnlySpan<byte> value) =>
+        value.Length is > 0 and <= 20 && Protocol.RespParsing.TryParseInt64(value, out long n) && IsCanonicalInteger(value)
+            ? new RedisString(n)
+            : new RedisString(value.ToArray());
+
     public override RedisType Type => RedisType.String;
 
     public bool IsInteger => _bytes is null;

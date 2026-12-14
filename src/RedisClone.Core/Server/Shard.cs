@@ -25,12 +25,26 @@ public sealed class Shard
         _server = server;
         Index = index;
         Databases = new Database[server.Config.Databases];
-        for (int i = 0; i < Databases.Length; i++) Databases[i] = new Database(i);
+        for (int i = 0; i < Databases.Length; i++)
+        {
+            Databases[i] = new Database(i);
+            // An expired key disappears on the primary; the AOF and replicas must see an explicit DEL
+            // (they never expire keys on their own, or replay order would depend on the clock).
+            Databases[i].KeyExpired = OnKeyExpired;
+        }
         _ctx = new CommandContext(server, this);
         Watches = new WatchRegistry(Databases);
     }
 
     public WatchRegistry Watches { get; }
+
+    private static readonly ReadOnlyMemory<byte> DelName = "DEL"u8.ToArray();
+
+    private void OnKeyExpired(Database db, byte[] key)
+    {
+        _server.AddDirty(1);
+        _server.Propagator?.Propagate(db.Index, [DelName, key]);
+    }
 
     public int Index { get; }
 
@@ -58,7 +72,7 @@ public sealed class Shard
     }
 
     /// <summary>Executes a whole batch under the client's output lock (one lock round-trip per batch).</summary>
-    public void ExecuteBatch(ClientSession client, RequestBatch batch)
+    public void ExecuteBatch(ClientSession client, RequestBatch batch, bool endTurn = true)
     {
         long now = _server.NowMs;
         lock (client.OutputLock)
@@ -70,7 +84,18 @@ public sealed class Shard
             }
         }
 
-        // Like Redis' beforeSleep → handleClientsWithPendingWrites: wake each subscriber once per batch.
+        if (endTurn) EndTurn();
+    }
+
+    /// <summary>
+    /// Like Redis' beforeSleep: make every write of this turn durable (AOF write, fsync under
+    /// <c>always</c>) and wake subscribers. Replies of the turn must only be released after this, so a
+    /// client never sees an acknowledgement for a write the AOF has not received. The executor calls it
+    /// once per group of batches: one fsync covers many clients (group commit).
+    /// </summary>
+    public void EndTurn()
+    {
+        _server.Propagator?.FlushBatch();
         _server.PubSub.FlushPending();
     }
 
@@ -117,6 +142,12 @@ public sealed class Shard
             return;
         }
 
+        if (def.IsWrite && !client.IsPrimaryLink && _server.Persistence?.WriteBlockedError is { } misconf)
+        {
+            w.WriteError(misconf);
+            return;
+        }
+
         if (def.IsWrite && _server.Config.ReplicaOf is not null && _server.Config.ReplicaReadOnly && !client.IsPrimaryLink)
         {
             w.WriteError("READONLY You can't write against a read only replica.");
@@ -143,6 +174,7 @@ public sealed class Shard
         def.MicrosecondsTotal += (long)Stopwatch.GetElapsedTime(start).TotalMicroseconds;
         def.Calls++;
         CommandsProcessed++;
+        if (ctx.Dirty > 0) _server.AddDirty(ctx.Dirty);
 
         if (ctx.Dirty > 0 && _server.Propagator is { } propagator)
         {
@@ -178,6 +210,8 @@ public sealed class Shard
             _lastSampleCommands = CommandsProcessed;
             _lastSampleTicks = ticks;
         }
+
+        _server.Propagator?.FlushBatch(); // DELs from active expiry
     }
 
     internal static string UnknownCommandMessage(ReadOnlySpan<ReadOnlyMemory<byte>> args)

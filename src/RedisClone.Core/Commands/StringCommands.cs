@@ -152,7 +152,7 @@ public static class StringCommands
             return;
         }
 
-        var entry = ctx.Db.Set(key, new RedisString(Args.Copy(a[2])), ctx.Now, keepTtl);
+        var entry = ctx.Db.Set(key, RedisString.FromBytes(a[2].Span), ctx.Now, keepTtl);
         if (unit != 0) ctx.Db.SetExpiry(entry, at);
         ctx.KeyModified(key);
 
@@ -170,7 +170,7 @@ public static class StringCommands
             return;
         }
 
-        ctx.Db.Add(Args.Copy(a[1]), new RedisString(Args.Copy(a[2])));
+        ctx.Db.Add(Args.Copy(a[1]), RedisString.FromBytes(a[2].Span));
         ctx.KeyModified(a[1].Span);
         ctx.Writer.WriteInteger(1);
     }
@@ -178,7 +178,7 @@ public static class StringCommands
     private static void SetWithTtl(CommandContext ctx, ReadOnlySpan<ReadOnlyMemory<byte>> a, int unitMs)
     {
         if (!TryAbsoluteExpiry(ctx, ctx.Command.Name, a[2], unitMs == 1000 ? 1 : 2, ctx.Now, out long at)) return;
-        var entry = ctx.Db.Set(a[1].Span, new RedisString(Args.Copy(a[3])), ctx.Now);
+        var entry = ctx.Db.Set(a[1].Span, RedisString.FromBytes(a[3].Span), ctx.Now);
         ctx.Db.SetExpiry(entry, at);
         ctx.KeyModified(a[1].Span);
         ctx.Propagate(SetName, a[1], a[3], PxAt, Ms(at));
@@ -190,7 +190,7 @@ public static class StringCommands
         if (!ctx.TryLookup<RedisString>(a[1].Span, true, out _, out var old)) return;
         if (old is null) ctx.Writer.WriteNull();
         else WriteValue(ctx.Writer, old);
-        ctx.Db.Set(a[1].Span, new RedisString(Args.Copy(a[2])), ctx.Now);
+        ctx.Db.Set(a[1].Span, RedisString.FromBytes(a[2].Span), ctx.Now);
         ctx.KeyModified(a[1].Span);
         ctx.Propagate(SetName, a[1], a[2]);
     }
@@ -286,7 +286,7 @@ public static class StringCommands
 
         for (int i = 1; i < a.Length; i += 2)
         {
-            ctx.Db.Set(a[i].Span, new RedisString(Args.Copy(a[i + 1])), ctx.Now);
+            ctx.Db.Set(a[i].Span, RedisString.FromBytes(a[i + 1].Span), ctx.Now);
             ctx.KeyModified(a[i].Span);
         }
 
@@ -312,7 +312,7 @@ public static class StringCommands
 
         for (int i = 1; i < a.Length; i += 2)
         {
-            ctx.Db.Set(a[i].Span, new RedisString(Args.Copy(a[i + 1])), ctx.Now);
+            ctx.Db.Set(a[i].Span, RedisString.FromBytes(a[i + 1].Span), ctx.Now);
             ctx.KeyModified(a[i].Span);
         }
 

@@ -61,6 +61,21 @@ public sealed class ServerState
     /// <summary>Channel registry for pub/sub.</summary>
     public PubSubHub PubSub { get; } = new();
 
+    private long _dirty;
+
+    /// <summary>Writes since the last successful snapshot (Redis' server.dirty); drives the save rules.</summary>
+    public long Dirty => Interlocked.Read(ref _dirty);
+
+    public void AddDirty(long n) => Interlocked.Add(ref _dirty, n);
+
+    public void ResetDirty() => Interlocked.Exchange(ref _dirty, 0);
+
+    /// <summary>Snapshots and AOF; null when running without a server (unit-test harness).</summary>
+    public Persistence.PersistenceManager? Persistence { get; set; }
+
+    /// <summary>Asks the hosting server to shut down (SHUTDOWN command).</summary>
+    public Action? RequestShutdown { get; set; }
+
     public long NowMs => Time.GetUtcNow().ToUnixTimeMilliseconds();
 
     public void OnClientConnected(ClientSession client)
@@ -79,4 +94,11 @@ public sealed class ServerState
 public interface ICommandPropagator
 {
     void Propagate(int db, ReadOnlySpan<ReadOnlyMemory<byte>> args);
+
+    /// <summary>End of an executed batch, before its replies are sent (AOF write + fsync point).</summary>
+    void FlushBatch() { }
+
+    /// <summary>True when ending a turn is expensive (an fsync), so the executor should batch many
+    /// clients into one turn (group commit) at the cost of holding their replies a little longer.</summary>
+    bool WantsGroupCommit => false;
 }

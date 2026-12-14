@@ -20,7 +20,7 @@ Console.WriteLine($"redis-clone {server.State.Version} ({config.Mode}, {server.S
 var stop = new TaskCompletionSource();
 using var sigint = System.Runtime.InteropServices.PosixSignalRegistration.Create(System.Runtime.InteropServices.PosixSignal.SIGINT, ctx => { ctx.Cancel = true; stop.TrySetResult(); });
 using var sigterm = System.Runtime.InteropServices.PosixSignalRegistration.Create(System.Runtime.InteropServices.PosixSignal.SIGTERM, ctx => { ctx.Cancel = true; stop.TrySetResult(); });
-await stop.Task;
+await Task.WhenAny(stop.Task, server.Stopped);
 
 Console.WriteLine("shutting down...");
 await server.StopAsync();

@@ -44,7 +44,9 @@ public sealed class ServerConfig
         Add("appendfsync", () => AppendFsync.ToString().ToLowerInvariant(), v => AppendFsync = ParseEnum<AppendFsync>(v));
         Add("auto-aof-rewrite-percentage", () => AutoAofRewritePercentage.ToString(CultureInfo.InvariantCulture), v => AutoAofRewritePercentage = ParseInt(v, 0, int.MaxValue));
         Add("auto-aof-rewrite-min-size", () => AutoAofRewriteMinSize.ToString(CultureInfo.InvariantCulture), v => AutoAofRewriteMinSize = ParseLong(v));
-        Add("save", () => SaveRules, v => SaveRules = v);
+        Add("save", () => SaveRules, v => SaveRules = Persistence.SaveRule.Normalize(v));
+        Add("aof-load-truncated", () => AofLoadTruncated ? "yes" : "no", v => AofLoadTruncated = ParseBool(v));
+        Add("aof-use-rdb-preamble", () => "yes", _ => { });
         Add("replicaof", () => ReplicaOf ?? "", v => ReplicaOf = v.Length == 0 ? null : v);
         Add("replica-read-only", () => ReplicaReadOnly ? "yes" : "no", v => ReplicaReadOnly = ParseBool(v));
         Add("client-output-buffer-limit", () => $"normal 0 0 0 replica 268435456 67108864 60 pubsub {PubSubOutputLimit} 8388608 60", _ => { });
@@ -73,6 +75,7 @@ public sealed class ServerConfig
     public long AutoAofRewriteMinSize { get; set; } = 64L * 1024 * 1024;
     /// <summary>"seconds changes" pairs, e.g. "3600 1 300 100 60 10000"; empty disables automatic snapshots.</summary>
     public string SaveRules { get; set; } = "";
+    public bool AofLoadTruncated { get; set; } = true;
     public string? ReplicaOf { get; set; }
     public bool ReplicaReadOnly { get; set; } = true;
     public long PubSubOutputLimit { get; set; } = 32L * 1024 * 1024;

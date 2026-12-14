@@ -9,6 +9,9 @@ public interface ICommandExecutor : IDisposable
 
     void Start();
 
+    /// <summary>The shard that owns <paramref name="key"/>.</summary>
+    Shard ShardFor(ReadOnlySpan<byte> key);
+
     /// <summary>Executes every command in the batch, writing replies to the client's output buffer.</summary>
     ValueTask ExecuteAsync(ClientSession client, RequestBatch batch);
 

@@ -22,6 +22,8 @@ public sealed class SingleThreadExecutor : ICommandExecutor
     private readonly Thread _thread;
     private volatile bool _stopping;
 
+    public Shard ShardFor(ReadOnlySpan<byte> key) => _shard;
+
     public SingleThreadExecutor(ServerState server)
     {
         _server = server;
@@ -62,12 +64,26 @@ public sealed class SingleThreadExecutor : ICommandExecutor
 
         while (!_stopping)
         {
-            // Drain everything that is queued before sleeping.
-            while (_queue.TryDequeue(out var item))
+            // Drain what is queued before sleeping, as one "turn" (group commit): execute up to
+            // MaxGroup batches, then a single AOF write/fsync for all of them, then release the replies.
+            int executed = 0;
+            while (executed < MaxGroup && _queue.TryDequeue(out var item))
             {
+                if (item.Action is not null)
+                {
+                    EndTurn(); // exclusive actions (save, shutdown) see every earlier write flushed
+                    RunAction(item);
+                    continue;
+                }
+
                 Process(item);
+                executed++;
+                // Without an fsync to amortise, releasing each reply immediately gives better pipelining.
+                if (_server.Propagator is not { WantsGroupCommit: true }) EndTurn();
                 if (Environment.TickCount64 >= nextCron) break; // never starve the cron under load
             }
+
+            EndTurn();
 
             long now = Environment.TickCount64;
             if (now >= nextCron)
@@ -90,33 +106,53 @@ public sealed class SingleThreadExecutor : ICommandExecutor
         }
     }
 
-    private void Process(in WorkItem item)
+    private const int MaxGroup = 256;
+    private readonly List<ClientSession> _completed = new(MaxGroup);
+    private readonly List<(ClientSession Client, Exception Error)> _failed = [];
+
+    private static void RunAction(in WorkItem item)
     {
-        if (item.Action is not null)
-        {
-            try
-            {
-                item.Action();
-                item.Done!.TrySetResult();
-            }
-            catch (Exception ex)
-            {
-                item.Done!.TrySetException(ex);
-            }
-
-            return;
-        }
-
         try
         {
-            _shard.ExecuteBatch(item.Client!, item.Batch!);
-            item.Client!.Completion.Complete();
+            item.Action!();
+            item.Done!.TrySetResult();
+        }
+        catch (Exception ex)
+        {
+            item.Done!.TrySetException(ex);
+        }
+    }
+
+    private void Process(in WorkItem item)
+    {
+        try
+        {
+            _shard.ExecuteBatch(item.Client!, item.Batch!, endTurn: false);
+            _completed.Add(item.Client!);
         }
         catch (Exception ex)
         {
             // A bug in one command must not kill the executor thread (and with it the whole server).
-            item.Client!.Completion.Fail(ex);
+            _failed.Add((item.Client!, ex));
         }
+    }
+
+    private void EndTurn()
+    {
+        if (_completed.Count == 0 && _failed.Count == 0) return;
+        try
+        {
+            _shard.EndTurn();
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"end of turn failed: {ex}");
+        }
+
+        foreach (var c in _completed) c.Completion.Complete();
+        foreach (var (c, ex) in _failed) c.Completion.Fail(ex);
+        _completed.Clear();
+        _failed.Clear();
     }
 
     private void RunCron()

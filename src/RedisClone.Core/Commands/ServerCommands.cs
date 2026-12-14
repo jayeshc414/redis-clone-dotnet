@@ -243,6 +243,28 @@ public static class ServerCommands
         {
             ctx.Writer.WriteOk();
         }
+        else if (Args.Is(a[1], "POPULATE"u8) && a.Length is >= 3 and <= 5 && Args.TryLong(a[2], out long count) && count >= 0)
+        {
+            // DEBUG POPULATE count [prefix] [size]: "key:N" → "value:N" (padded to size), skipping existing keys.
+            string prefix = a.Length >= 4 ? Args.Text(a[3]) : "key";
+            long size = 0;
+            if (a.Length == 5 && (!Args.TryLong(a[4], out size) || size < 0))
+            {
+                ctx.Writer.WriteError("ERR value is out of range");
+                return;
+            }
+
+            for (long i = 0; i < count; i++)
+            {
+                var key = System.Text.Encoding.ASCII.GetBytes($"{prefix}:{i}");
+                if (ctx.Db.Peek(key) is not null) continue;
+                var value = System.Text.Encoding.ASCII.GetBytes($"value:{i}");
+                if (size > 0) System.Array.Resize(ref value, (int)size);
+                ctx.Db.Add(key, new Storage.RedisString(value));
+            }
+
+            ctx.Writer.WriteOk();
+        }
         else
         {
             ctx.Writer.WriteError("ERR DEBUG subcommand not supported");
