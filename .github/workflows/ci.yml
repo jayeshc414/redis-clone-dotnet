@@ -65,10 +65,11 @@ jobs:
       - name: Smoke test the native binary (single and sharded)
         run: |
           ls -la out/aot
-          out/aot/redis-clone --port 6379 --dir "$RUNNER_TEMP" --appendonly yes &
+          mkdir -p "$RUNNER_TEMP/single" "$RUNNER_TEMP/sharded"
+          out/aot/redis-clone --port 6379 --dir "$RUNNER_TEMP/single" --appendonly yes &
           scripts/smoke-test.sh 6379
           redis-cli -p 6379 shutdown
-          out/aot/redis-clone --port 6380 --execution-mode sharded --shards 2 &
+          out/aot/redis-clone --port 6380 --dir "$RUNNER_TEMP/sharded" --execution-mode sharded --shards 2 &
           scripts/smoke-test.sh 6380
           redis-cli -p 6380 shutdown nosave
       - name: Docker image
