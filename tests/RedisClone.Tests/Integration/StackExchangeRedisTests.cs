@@ -30,6 +30,24 @@ public class StackExchangeRedisTests(ServerFixture fx) : IClassFixture<ServerFix
     }
 
     [Fact]
+    public async Task Multi_key_pops_use_lmpop_and_zmpop()
+    {
+        // SE.Redis multiplexes one connection, so it offers LMPOP/ZMPOP rather than their blocking forms.
+        await Db.KeyDeleteAsync(["{se}l1", "{se}l2", "{se}z"]);
+        await Db.ListRightPushAsync("{se}l2", ["a", "b", "c"]);
+        var lists = await Db.ListLeftPopAsync(["{se}l1", "{se}l2"], 2);
+        Assert.Equal("{se}l2", (string?)lists.Key);
+        Assert.Equal(["a", "b"], lists.Values.Select(v => (string?)v));
+        Assert.True((await Db.ListRightPopAsync(["{se}l1"], 1)).IsNull);
+
+        await Db.SortedSetAddAsync("{se}z", [new("m1", 1), new("m2", 2), new("m3", 3)]);
+        var popped = await Db.SortedSetPopAsync(["{se}z"], 2, Order.Descending);
+        Assert.Equal("{se}z", (string?)popped.Key);
+        Assert.Equal(["m3", "m2"], popped.Entries.Select(e => (string?)e.Element));
+        Assert.Equal(2, popped.Entries[1].Score);
+    }
+
+    [Fact]
     public async Task Counters()
     {
         await Db.KeyDeleteAsync("se:c");

@@ -13,7 +13,9 @@ StackExchange.Redis, `redis-cli` (including `--pipe`, `--scan` and `--replica`) 
   **incremental rehash** and resize-safe SCAN; lazy plus adaptive active expiry.
 * **Commands**: ~150, including GET/SET (EX/PX/EXAT/PXAT/NX/XX/GET/KEEPTTL), INCR family, MGET/MSET,
   EXPIRE family, SCAN family, list/hash/set/sorted-set commands, pub/sub (+ patterns, RESP3 pushes),
-  MULTI/EXEC/WATCH, INFO/CONFIG/CLIENT/HELLO/COMMAND, persistence and replication commands.
+  MULTI/EXEC/WATCH, blocking pops (BLPOP/BRPOP/BLMOVE/BLMPOP/BZPOPMIN/BZPOPMAX/BZMPOP with FIFO
+  fairness, timeouts and exact propagation), INFO/CONFIG/CLIENT/HELLO/COMMAND, persistence and
+  replication commands.
 * **Concurrency**: Redis' single-threaded executor *or* a shared-nothing sharded executor
   (key-hash routing, ordered barriers for cross-shard commands, scatter/gather MGET/MSET/DEL).
 * **Persistence**: snapshots (own format, CRC64) and a Redis-7-style multi-part AOF with background
@@ -139,6 +141,7 @@ Each milestone has a learning note: key concepts, what could break in production
 | M8 replication | [M8-replication](docs/learning/M8-replication.md) | [replication vs Redis](benchmarks/results/m8-replication.md) |
 | M9 benchmarking | [M9-benchmarking](docs/learning/M9-benchmarking.md) | [vs Redis in Docker](benchmarks/results/m9-vs-redis.md) |
 | M10 dashboard | [M10-dashboard](docs/learning/M10-dashboard.md) | [screenshots](docs/screenshots) |
+| M11 blocking commands | [M11-blocking](docs/learning/M11-blocking.md) | [producer/consumer handoff vs Redis](benchmarks/results/m11-blocking.md) |
 
 The milestone plan is in [docs/PLAN.md](docs/PLAN.md).
 
@@ -148,17 +151,20 @@ The milestone plan is in [docs/PLAN.md](docs/PLAN.md).
 dotnet test -c Release          # needs redis-server and redis-cli on PATH for the compatibility suites
 ```
 
-420 tests. Coverage (Microsoft.Testing.Platform code coverage): 90.5% of lines and 82.9% of branches for
+499 tests. Coverage (Microsoft.Testing.Platform code coverage): 90.5% of lines and 82.9% of branches for
 the server, 95.4% of lines and 85.3% of branches for the dashboard.
 
 * **Unit tests**: parser at every byte boundary, skip list invariants, keyspace rehash and SCAN
   guarantees, expiry with a fake clock, snapshot/AOF formats, backlog ring.
 * **Differential tests**: the same command scripts run against this server and a real `redis-server`,
   and the replies must match byte for byte (strings, lists, hashes, sets, sorted sets, expiry, transactions,
-  pub/sub, errors).
+  pub/sub, blocking pops, errors).
 * **Real clients**: StackExchange.Redis and `redis-cli` suites, including pipe mode and replica mode.
 * **Recovery and replication**: restart and simulated-crash recovery, truncated AOF, full and partial
   resync, failover, replica expiry semantics, all repeated on the sharded executor.
+* **Blocking commands**: FIFO order between waiters, timeouts, MULTI, disconnects and CLIENT KILL,
+  pipelining behind a blocked command, chained BLMOVE wake-ups, and served pops surviving AOF restarts
+  and reaching replicas, on all three executors.
 * **Dashboard**: bUnit component tests against a fake client that records every command, and the same
   components rendered against real in-process servers (edit keys, transactions in the console, CONFIG
   SET, add a replica and promote it).
@@ -174,11 +180,12 @@ benchmarks/scripts/vs-redis.sh                                     # vs real Red
 benchmarks/scripts/sharding.sh out/redis-clone                     # single vs sharded executor
 benchmarks/scripts/persistence.sh out/redis-clone                  # snapshot / AOF costs
 benchmarks/scripts/replication.sh out/redis-clone                  # replication cost, lag, resync
+benchmarks/scripts/blocking.sh out/redis-clone                     # blocking pops: producer/consumer handoff
 ```
 
 ## Limitations
 
-No Lua scripting, streams, cluster mode, ACLs, TLS, keyspace notifications, blocking list commands or
-eviction (`maxmemory`). Snapshots use their own format, so RDB files and replication with real
+No Lua scripting, streams, cluster mode, ACLs, TLS, keyspace notifications or eviction
+(`maxmemory`). Blocking commands must keep all their keys on one shard in sharded mode (use a `{tag}`). Snapshots use their own format, so RDB files and replication with real
 `redis-server` instances aren't interchangeable. See the "what could break in production" sections of
 the learning notes for the operational limits.

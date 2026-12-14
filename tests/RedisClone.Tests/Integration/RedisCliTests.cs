@@ -34,6 +34,26 @@ public class RedisCliTests(ServerFixture fx) : IClassFixture<ServerFixture>
     }
 
     [Fact]
+    public async Task Blpop_waits_for_a_push_from_another_cli()
+    {
+        Assert.SkipUnless(Available, "redis-cli not installed");
+        Cli("DEL", "cli:bq");
+        var psi = new ProcessStartInfo("redis-cli", ["-p", fx.Port.ToString(), "BLPOP", "cli:bq", "10"]) { RedirectStandardOutput = true };
+        using var waiter = Process.Start(psi)!;
+        var output = waiter.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+        var sw = Stopwatch.StartNew();
+        while (!Cli("CLIENT", "LIST").Contains("flags=b", StringComparison.Ordinal))
+        {
+            Assert.True(sw.ElapsedMilliseconds < 5000, "redis-cli never blocked");
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
+        Assert.Equal("1", Cli("RPUSH", "cli:bq", "hello"));
+        Assert.Equal("cli:bq\nhello", (await output).TrimEnd('\n'));
+        Assert.Equal("", Cli("BLPOP", "cli:bq", "0.05"));
+    }
+
+    [Fact]
     public void Resp3_mode()
     {
         Assert.SkipUnless(Available, "redis-cli not installed");
