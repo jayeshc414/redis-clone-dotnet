@@ -90,7 +90,7 @@ public class RedisCliTests(ServerFixture fx) : IClassFixture<ServerFixture>
         {
             string key = $"cli:repl:{Guid.NewGuid():N}";
             string expected = $"\"SET\",\"{key}\",\"streamed\"";
-            Assert.True(await Until(() => lines.Any(l => l.Contains("SYNC done", StringComparison.Ordinal))), "no SYNC done: " + string.Join("\n", lines));
+            Assert.True(await Until(() => lines.Any(l => l.Contains("Logging commands from master", StringComparison.Ordinal))), "redis-cli never finished syncing: " + string.Join("\n", lines));
             Cli("SET", key, "streamed");
             bool seen = await Until(() => lines.Contains(expected));
             Assert.True(seen, "redis-cli printed:\n" + string.Join("\n", lines));

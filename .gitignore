@@ -484,3 +484,6 @@ $RECYCLE.BIN/
 # server data files from local runs
 *.rcdb
 appendonlydir/
+# local publish output and scratch files
+out/
+*.out
