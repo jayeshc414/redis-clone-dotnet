@@ -1,0 +1,126 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using RedisClone.Protocol;
+using RedisClone.Tests.Support;
+
+namespace RedisClone.Tests.Integration;
+
+/// <summary>
+/// Differential testing: the same command script runs against the real redis-server and our server,
+/// and the raw replies must match exactly. Skipped where redis-server is not installed.
+/// Scripts avoid features whose output changed between Redis 7.0 (the distro binary) and 7.2 (the
+/// version we emulate): ZRANK WITHSCORE, and %.17g vs shortest round-trip double formatting.
+/// </summary>
+public sealed class RealRedisFixture : IAsyncLifetime
+{
+    private Process? _process;
+
+    public int Port { get; private set; }
+
+    public bool Available { get; private set; }
+
+    public async ValueTask InitializeAsync()
+    {
+        var path = new[] { "/usr/bin/redis-server", "/usr/local/bin/redis-server" }.FirstOrDefault(File.Exists);
+        if (path is null) return;
+        var l = new TcpListener(IPAddress.Loopback, 0);
+        l.Start();
+        Port = ((IPEndPoint)l.LocalEndpoint).Port;
+        l.Stop();
+        _process = Process.Start(new ProcessStartInfo(path, ["--port", Port.ToString(), "--save", "", "--appendonly", "no", "--bind", "127.0.0.1"]) { RedirectStandardOutput = true });
+        for (int i = 0; i < 50; i++)
+        {
+            try
+            {
+                using var c = new RawClient(Port);
+                c.Command("PING");
+                Available = true;
+                return;
+            }
+            catch (SocketException)
+            {
+                await Task.Delay(100);
+            }
+        }
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        try { _process?.Kill(); } catch (InvalidOperationException) { }
+        _process?.Dispose();
+        return ValueTask.CompletedTask;
+    }
+}
+
+public class DifferentialTests(ServerFixture ours, RealRedisFixture real) : IClassFixture<ServerFixture>, IClassFixture<RealRedisFixture>
+{
+    public static TheoryData<string> Scripts => new()
+    {
+        "strings",
+        "lists",
+        "hashes",
+        "sets",
+        "zsets",
+        "errors",
+    };
+
+    private static readonly Dictionary<string, string[][]> Script = new()
+    {
+        ["strings"] =
+        [
+            ["SET", "d:s", "hello"], ["GET", "d:s"], ["APPEND", "d:s", " world"], ["GETRANGE", "d:s", "-5", "-1"],
+            ["SETRANGE", "d:s", "20", "x"], ["STRLEN", "d:s"], ["SET", "d:n", "10"], ["INCRBY", "d:n", "-20"],
+            ["INCRBYFLOAT", "d:n", "0.25"], ["SET", "d:n", "5", "NX"], ["SET", "d:n", "5", "XX", "GET"],
+            ["MSETNX", "d:a", "1", "d:n", "2"], ["MGET", "d:a", "d:n", "d:missing"], ["GETDEL", "d:n"], ["EXISTS", "d:n", "d:s", "d:s"],
+            ["OBJECT", "ENCODING", "d:s"], ["DEL", "d:s", "d:a"],
+        ],
+        ["lists"] =
+        [
+            ["RPUSH", "d:l", "a", "b", "c", "b", "a"], ["LRANGE", "d:l", "-100", "100"], ["LRANGE", "d:l", "3", "1"],
+            ["LPOS", "d:l", "b", "RANK", "2"], ["LPOS", "d:l", "a", "COUNT", "0", "MAXLEN", "3"], ["LINSERT", "d:l", "AFTER", "c", "X"],
+            ["LREM", "d:l", "-1", "a"], ["LTRIM", "d:l", "1", "-2"], ["LRANGE", "d:l", "0", "-1"], ["LPOP", "d:l", "0"],
+            ["RPOP", "d:l", "10"], ["EXISTS", "d:l"], ["LPOP", "d:l"],
+        ],
+        ["hashes"] =
+        [
+            ["HSET", "d:h", "a", "1", "b", "x"], ["HINCRBY", "d:h", "a", "41"], ["HINCRBY", "d:h", "b", "1"],
+            ["HINCRBYFLOAT", "d:h", "a", "0.5"], ["HMGET", "d:h", "a", "nope"], ["HSTRLEN", "d:h", "a"], ["HDEL", "d:h", "a", "b"], ["EXISTS", "d:h"],
+        ],
+        ["sets"] =
+        [
+            ["SADD", "d:s1", "a", "b", "c"], ["SADD", "d:s2", "c", "d"], ["SINTERCARD", "2", "d:s1", "d:s2"],
+            ["SMISMEMBER", "d:s1", "a", "d"], ["SMOVE", "d:s1", "d:s2", "a"], ["SCARD", "d:s2"], ["SDIFFSTORE", "d:s3", "d:s1", "d:s2"],
+            ["SCARD", "d:s3"], ["DEL", "d:s1", "d:s2", "d:s3"],
+        ],
+        ["zsets"] =
+        [
+            ["ZADD", "d:z", "1", "a", "2", "b", "2", "c", "3", "d", "-inf", "m", "+inf", "M"], ["ZRANGE", "d:z", "0", "-1", "WITHSCORES"],
+            ["ZRANGE", "d:z", "(1", "3", "BYSCORE", "LIMIT", "1", "2", "WITHSCORES"], ["ZRANGE", "d:z", "+inf", "2", "BYSCORE", "REV"],
+            ["ZRANGEBYLEX", "d:z", "[b", "(d"], ["ZCOUNT", "d:z", "-inf", "(2"], ["ZRANK", "d:z", "c"], ["ZREVRANK", "d:z", "c"],
+            ["ZADD", "d:z", "GT", "CH", "1", "d", "5", "a"], ["ZINCRBY", "d:z", "0.5", "b"], ["ZSCORE", "d:z", "b"], ["ZMSCORE", "d:z", "a", "zz"],
+            ["ZPOPMIN", "d:z", "2"], ["ZREMRANGEBYSCORE", "d:z", "(2", "+inf"], ["ZRANGE", "d:z", "0", "-1", "WITHSCORES"], ["DEL", "d:z"],
+        ],
+        ["errors"] =
+        [
+            ["GET"], ["SET", "d:e", "v", "EX", "0"], ["SET", "d:e", "v", "EX", "1", "PX", "1"], ["INCR", "d:nope", "x"],
+            ["SET", "d:e", "abc"], ["INCR", "d:e"], ["LPUSH", "d:e", "x"], ["ZADD", "d:z2", "NX", "XX", "1", "a"],
+            ["EXPIRE", "d:e", "10", "NX", "XX"], ["HSET", "d:h2", "a"], ["SELECT", "99"], ["DEL", "d:e"],
+        ],
+    };
+
+    [Theory]
+    [MemberData(nameof(Scripts))]
+    public void Replies_match_real_redis(string name)
+    {
+        Assert.SkipUnless(real.Available, "redis-server not installed");
+        using var a = new RawClient(ours.Port);
+        using var b = new RawClient(real.Port);
+        foreach (var cmd in Script[name])
+        {
+            var expected = b.Command(cmd).ToString();
+            var actual = a.Command(cmd).ToString();
+            Assert.True(expected == actual, $"{string.Join(' ', cmd)}\n  redis: {expected}\n  ours:  {actual}");
+        }
+    }
+}

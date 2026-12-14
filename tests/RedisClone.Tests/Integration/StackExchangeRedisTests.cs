@@ -92,4 +92,29 @@ public class StackExchangeRedisTests(ServerFixture fx) : IClassFixture<ServerFix
         Assert.Equal("v", (string?)await db.StringGetAsync("se:r3"));
         Assert.Equal(RedisProtocol.Resp3, mux.GetServer($"127.0.0.1:{fx.Port}").Protocol);
     }
+
+    [Fact]
+    public async Task Collections()
+    {
+        await Db.KeyDeleteAsync(["se:l", "se:h", "se:s", "se:z"]);
+        await Db.ListRightPushAsync("se:l", ["a", "b", "c"]);
+        Assert.Equal(["a", "b", "c"], (await Db.ListRangeAsync("se:l")).Select(v => (string?)v));
+        Assert.Equal("a", (string?)await Db.ListLeftPopAsync("se:l"));
+
+        await Db.HashSetAsync("se:h", [new("f1", "v1"), new("f2", "v2")]);
+        Assert.Equal("v2", (string?)await Db.HashGetAsync("se:h", "f2"));
+        Assert.Equal(2, (await Db.HashGetAllAsync("se:h")).Length);
+        Assert.Equal(5, await Db.HashIncrementAsync("se:h", "n", 5));
+
+        await Db.SetAddAsync("se:s", ["x", "y"]);
+        Assert.True(await Db.SetContainsAsync("se:s", "x"));
+        Assert.Equal(2, (await Db.SetMembersAsync("se:s")).Length);
+
+        await Db.SortedSetAddAsync("se:z", [new("one", 1), new("two", 2), new("three", 3)]);
+        Assert.Equal(["three", "two"], (await Db.SortedSetRangeByRankAsync("se:z", 0, 1, Order.Descending)).Select(v => (string?)v));
+        Assert.Equal(2, await Db.SortedSetRankAsync("se:z", "three"));
+        var withScores = await Db.SortedSetRangeByScoreWithScoresAsync("se:z", 1.5, 3);
+        Assert.Equal([2.0, 3.0], withScores.Select(e => e.Score));
+        Assert.Equal(4.5, await Db.SortedSetIncrementAsync("se:z", "one", 3.5));
+    }
 }

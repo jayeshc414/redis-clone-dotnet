@@ -37,6 +37,10 @@ public sealed class CommandTable
         ServerCommands.Register(t);
         KeyCommands.Register(t);
         StringCommands.Register(t);
+        ListCommands.Register(t);
+        HashCommands.Register(t);
+        SetCommands.Register(t);
+        SortedSetCommands.Register(t);
         return t;
     }
 }

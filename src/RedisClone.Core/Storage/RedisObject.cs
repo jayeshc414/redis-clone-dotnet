@@ -41,6 +41,7 @@ public sealed class RedisString : RedisObject
 {
     private byte[]? _bytes;
     private long _integer;
+    private bool _raw;
 
     public RedisString(byte[] bytes) => _bytes = bytes;
 
@@ -50,7 +51,7 @@ public sealed class RedisString : RedisObject
 
     public bool IsInteger => _bytes is null;
 
-    public override string Encoding => _bytes is null ? "int" : _bytes.Length <= 44 ? "embstr" : "raw";
+    public override string Encoding => _bytes is null ? "int" : _bytes.Length <= 44 && !_raw ? "embstr" : "raw";
 
     public long Integer => _integer;
 
@@ -84,7 +85,12 @@ public sealed class RedisString : RedisObject
         _integer = value;
     }
 
-    public void SetBytes(byte[] bytes) => _bytes = bytes;
+    /// <summary>Replaces the value after an in-place edit (APPEND, SETRANGE): Redis reports such strings as "raw".</summary>
+    public void SetBytes(byte[] bytes, bool modifiedInPlace = true)
+    {
+        _bytes = bytes;
+        _raw = modifiedInPlace;
+    }
 
     public override RedisObject Clone() => _bytes is null ? new RedisString(_integer) : new RedisString(_bytes); // byte[] values are immutable once stored
 

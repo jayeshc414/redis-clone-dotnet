@@ -63,6 +63,28 @@ public sealed class CommandContext
     /// <summary>Lookup for write commands (no stats).</summary>
     public RedisEntry? LookupWrite(ReadOnlySpan<byte> key) => Db.Get(key, Now);
 
+    /// <summary>Gets a collection for writing, creating an empty one if absent. Null (WRONGTYPE written) on mismatch.</summary>
+    public T? GetOrCreate<T>(ReadOnlySpan<byte> key) where T : RedisObject, new()
+    {
+        var e = LookupWrite(key);
+        if (e is null)
+        {
+            var created = new T();
+            Db.Add(key.ToArray(), created);
+            return created;
+        }
+
+        if (e.Value is T t) return t;
+        Writer.WriteRaw(Errors.WrongType);
+        return null;
+    }
+
+    /// <summary>Redis never stores empty collections: the key disappears with its last element.</summary>
+    public void DeleteIfEmpty(ReadOnlySpan<byte> key, int count)
+    {
+        if (count == 0) Db.Remove(key, Now);
+    }
+
     /// <summary>Looks up a key of an expected type; writes WRONGTYPE and returns false on mismatch.</summary>
     public bool TryLookup<T>(ReadOnlySpan<byte> key, bool forWrite, out RedisEntry? entry, out T? value) where T : RedisObject
     {

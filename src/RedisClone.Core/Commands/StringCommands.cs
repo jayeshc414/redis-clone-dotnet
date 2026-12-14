@@ -399,7 +399,7 @@ public static class StringCommands
         int n = RespWriter.FormatDouble(result, buf);
         var bytes = buf[..n].ToArray();
         if (s is null) ctx.Db.Add(Args.Copy(a[1]), new RedisString(bytes));
-        else s.SetBytes(bytes);
+        else s.SetBytes(bytes, modifiedInPlace: false);
         ctx.KeyModified(a[1].Span);
         ctx.Writer.WriteBulkString(bytes);
         // Propagate the result, not the increment: float addition is not guaranteed bit-identical on replay.

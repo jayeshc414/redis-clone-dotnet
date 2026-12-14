@@ -90,6 +90,16 @@ at pipeline depth 16 (Redis: 0.96–1.29M).
 * **Thread-pool starvation.** Connection loops are async, but anything that blocks a pool thread (a
   synchronous hook, `.Result`) under load starves the I/O loops.
 
+## War story: a bug that only CI found
+
+`KeyTable` only starts a shrink from `Remove` when no rehash is in progress. If the last deletions
+happen while a (grow or shrink) rehash is still running, nobody re-checks once it finishes, and the
+table stays at thousands of buckets for a handful of keys. Whether that happens depends on bucket
+distribution, i.e. on `HashCode`'s *random per-process seed*, so it passed locally and failed in CI.
+Fix: re-check the size when a rehash completes and from the server tick (Redis does the latter in
+`tryResizeHashTables`). Lesson: randomised hashing makes some bugs non-deterministic; the regression
+test runs 50 rounds with different key sets to make the interleaving likely.
+
 ## Quiz
 
 1. Why does the server hand the executor a *batch* instead of individual commands?
