@@ -76,6 +76,7 @@ public sealed class CommandDef
         }
 
         if (numKeysAt >= args.Length || !Args.TryLong(args[numKeysAt], out long count) || count < 0) return n;
+        if (numKeysAt + count >= args.Length) return n; // numkeys overruns the arguments: the handler reports the error
         for (long i = 0; i < count && numKeysAt + 1 + i < args.Length && n < dest.Length; i++) dest[n++] = (int)(numKeysAt + 1 + i);
         return n;
     };

@@ -81,15 +81,16 @@ public sealed class PageTests : BunitContext, IAsyncLifetime
         cut.Find("form.search").Submit();
         cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll("[data-testid=key-table] tbody tr").Count));
 
-        cut.FindAll("[data-testid=key-table] tbody tr")[0].Click();
+        // SCAN order is unspecified: pick the hash's row by its text.
+        cut.FindAll("[data-testid=key-table] tbody tr").First(r => r.TextContent.Contains("user:1", StringComparison.Ordinal)).Click();
         cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll("[data-testid=entries] tbody tr").Count));
         cut.FindAll("[data-testid=entries] .cell-input")[0].Input("Paris");
         cut.WaitForElement("[data-testid=entries] .btn-primary").Click();
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[data-testid=entries] .btn-primary")));
         Assert.Equal("Paris", (await c.ExecuteAsync("HGET", "user:1", "city")).AsString());
 
-        cut.Find("[data-testid=delete]").Click();
-        cut.Find("[data-testid=confirm]").Click();
+        cut.WaitForElement("[data-testid=delete]").Click();
+        cut.WaitForElement("[data-testid=confirm]").Click();
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll("[data-testid=key-table] tbody tr")));
         Assert.Equal(0, (await c.ExecuteAsync("EXISTS", "user:1")).Integer);
     }

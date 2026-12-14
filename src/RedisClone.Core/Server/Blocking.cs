@@ -83,6 +83,17 @@ public sealed class BlockedClient
     public bool TryAbandon() => Interlocked.CompareExchange(ref _state, Abandoned, Waiting) == Waiting;
 
     public bool IsAbandoned => Volatile.Read(ref _state) == Abandoned;
+
+    /// <summary>
+    /// CLIENT KILL: stop waiting at once, as Redis unblocks a killed client synchronously, so a push
+    /// right after the kill is not popped for a connection that is going away. False if already served.
+    /// </summary>
+    public bool Kill()
+    {
+        if (!TryAbandon()) return false;
+        Complete();
+        return true;
+    }
 }
 
 /// <summary>

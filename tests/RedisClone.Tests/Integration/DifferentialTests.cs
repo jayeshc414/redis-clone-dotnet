@@ -65,6 +65,7 @@ public class DifferentialTests(ServerFixture ours, RealRedisFixture real) : ICla
         "errors",
         "transactions",
         "pubsub",
+        "blocking",
     };
 
     private static readonly Dictionary<string, string[][]> Script = new()
@@ -116,6 +117,27 @@ public class DifferentialTests(ServerFixture ours, RealRedisFixture real) : ICla
             ["EXEC"], ["DISCARD"], ["MULTI"], ["MULTI"], ["WATCH", "d:t"], ["SET", "d:t", "a"], ["LPUSH", "d:t", "x"], ["INCR", "d:t"],
             ["EXEC"], ["GET", "d:t"], ["MULTI"], ["SET", "d:t", "b"], ["NOSUCHCMD"], ["EXEC"], ["GET", "d:t"],
             ["WATCH", "d:t", "d:t2"], ["UNWATCH"], ["MULTI"], ["DISCARD"], ["DEL", "d:t"],
+        ],
+        ["blocking"] =
+        [
+            // Only paths that answer at once (data present, short timeouts, MULTI, argument errors).
+            ["RPUSH", "d:bl", "a", "b", "c"], ["BLPOP", "d:none", "d:bl", "0"], ["BRPOP", "d:bl", "1"], ["BLPOP", "d:none", "0.01"],
+            ["BLMOVE", "d:bl", "d:bd", "LEFT", "RIGHT", "0"], ["BLMOVE", "d:none", "d:bd", "LEFT", "RIGHT", "0.01"],
+            ["RPUSH", "d:bl", "x", "y"], ["BRPOPLPUSH", "d:bl", "d:bd", "0"], ["LRANGE", "d:bd", "0", "-1"],
+            ["LMPOP", "2", "d:none", "d:bd", "LEFT"], ["LMPOP", "1", "d:bd", "RIGHT", "COUNT", "10"], ["LMPOP", "1", "d:bd", "LEFT"],
+            ["BLMPOP", "0.01", "1", "d:bd", "LEFT"], ["BLMPOP", "0", "1", "d:bl", "RIGHT", "COUNT", "5"],
+            ["ZADD", "d:bz", "1", "a", "2", "b", "3", "c", "4", "d"], ["BZPOPMIN", "d:none", "d:bz", "0"], ["BZPOPMAX", "d:bz", "0"],
+            ["ZMPOP", "1", "d:bz", "MIN"], ["ZMPOP", "1", "d:bz", "MAX", "COUNT", "9"], ["BZMPOP", "0.01", "1", "d:bz", "MIN"],
+            ["BZPOPMIN", "d:bz", "0.01"],
+            ["MULTI"], ["BLPOP", "d:none", "0"], ["BZPOPMAX", "d:none", "0"], ["BLMOVE", "d:none", "d:bd", "LEFT", "LEFT", "0"],
+            ["BLMPOP", "0", "1", "d:none", "LEFT"], ["EXEC"],
+            ["SET", "d:bs", "str"], ["BLPOP", "d:bs", "0"], ["BZPOPMIN", "d:bs", "0"], ["BLMOVE", "d:bs", "d:bd", "LEFT", "LEFT", "0"],
+            ["RPUSH", "d:bl", "v"], ["BLMOVE", "d:bl", "d:bs", "LEFT", "LEFT", "0"], ["LLEN", "d:bl"],
+            ["BLPOP", "d:bl", "-1"], ["BLPOP", "d:bl", "abc"], ["BLPOP", "d:bl", "inf"], ["BLPOP", "d:bl"],
+            ["LMPOP", "0", "d:bl", "LEFT"], ["LMPOP", "1", "d:bl", "UP"], ["LMPOP", "1", "d:bl", "LEFT", "COUNT", "0"],
+            ["LMPOP", "1", "d:bl", "LEFT", "COUNT", "1", "COUNT", "1"], ["LMPOP", "3", "d:bl", "LEFT"], ["BLMPOP", "0", "0", "d:bl", "LEFT"],
+            ["ZMPOP", "1", "d:bz", "SIDEWAYS"], ["BZMPOP", "x", "1", "d:bz", "MIN"], ["BLMOVE", "d:bl", "d:bd", "UP", "LEFT", "0"],
+            ["DEL", "d:bl", "d:bd", "d:bs"],
         ],
         ["pubsub"] =
         [

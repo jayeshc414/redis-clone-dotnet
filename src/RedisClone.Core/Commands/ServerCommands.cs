@@ -465,6 +465,7 @@ public static class ServerCommands
                 if (byId ? s.Id.ToString(CultureInfo.InvariantCulture) == target : s.Address == target)
                 {
                     s.CloseRequested = true;
+                    if (s.CurrentBlock is { } blocked && blocked.Kill()) ctx.Server.Unblocks.OnUnblocked();
                     if (s != c) s.CloseConnection?.Invoke(s);
                     killed++;
                 }
@@ -494,7 +495,7 @@ public static class ServerCommands
     {
         long now = Environment.TickCount64;
         return string.Create(CultureInfo.InvariantCulture,
-            $"id={s.Id} addr={s.Address} laddr={s.LocalAddress} fd=0 name={s.Name} age={(now - s.CreatedAtMs) / 1000} idle={(now - s.LastInteractionMs) / 1000} flags={(s.IsReplica ? "S" : "N")} db={s.DbIndex} sub={s.Channels.Count} psub={s.Patterns.Count} multi={(s.Transaction is { InMulti: true } t ? t.Queued.Count : -1)} cmd={s.LastCommand} resp={s.Writer.Protocol} lib-name={s.LibName} lib-ver={s.LibVersion}");
+            $"id={s.Id} addr={s.Address} laddr={s.LocalAddress} fd=0 name={s.Name} age={(now - s.CreatedAtMs) / 1000} idle={(now - s.LastInteractionMs) / 1000} flags={(s.IsReplica ? "S" : s.CurrentBlock is { IsWaiting: true } ? "b" : "N")} db={s.DbIndex} sub={s.Channels.Count} psub={s.Patterns.Count} multi={(s.Transaction is { InMulti: true } t ? t.Queued.Count : -1)} cmd={s.LastCommand} resp={s.Writer.Protocol} lib-name={s.LibName} lib-ver={s.LibVersion}");
     }
 
     // ---------------------------------------------------------------- INFO

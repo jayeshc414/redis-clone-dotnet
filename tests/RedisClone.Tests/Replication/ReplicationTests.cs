@@ -89,6 +89,28 @@ public class ReplicationTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Pops_served_to_blocked_clients_replicate_as_plain_pops()
+    {
+        var (primary, pc) = await Start();
+        var (_, rc) = await Start(Port(primary));
+        await LinkUp(rc);
+        BlockingWorkload.Run(Port(primary));
+        await CaughtUp(pc, rc);
+        Assert.Equal(RecoveryTests.Dump(pc), RecoveryTests.Dump(rc));
+        Assert.Equal(["b"], Array(rc.Command("LRANGE", "{bw}q", "0", "-1")));
+    }
+
+    [Fact]
+    public async Task Replicas_refuse_blocking_pops_like_any_write()
+    {
+        var (primary, _) = await Start();
+        var (_, rc) = await Start(Port(primary));
+        await LinkUp(rc);
+        Assert.StartsWith("READONLY", Error(rc.Command("BLPOP", "rq", "0")));
+        Assert.StartsWith("READONLY", Error(rc.Command("BZPOPMIN", "rz", "0")));
+    }
+
+    [Fact]
     public async Task Replica_is_read_only_and_reports_its_role()
     {
         var (primary, pc) = await Start();

@@ -110,6 +110,21 @@ public class RecoveryTests : IDisposable
     }
 
     [Fact]
+    public async Task Pops_served_to_blocked_clients_survive_an_aof_restart()
+    {
+        string before;
+        var s1 = await Start(Config());
+        BlockingWorkload.Run(s1.LocalEndPoint!.Port);
+        using (var c = new RawClient(s1.LocalEndPoint!.Port)) before = Dump(c);
+        await s1.DisposeAsync();
+
+        await using var s2 = await Start(Config());
+        using var c2 = new RawClient(s2.LocalEndPoint!.Port);
+        Assert.Equal(before, Dump(c2));
+        Assert.Contains("{bw}dst list z,x", before, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Aof_restart_recovers_identical_dataset()
     {
         string before;

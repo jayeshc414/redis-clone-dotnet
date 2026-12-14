@@ -75,6 +75,7 @@ public sealed class CommandContext
         Shard.Blocking.Add(blocked);
         Server.Unblocks.OnBlocked();
         Client.PendingBlock = blocked;
+        Client.CurrentBlock = blocked;
     }
 
     public static void WriteBlockedNull(RespWriter w, BlockedNullReply kind)

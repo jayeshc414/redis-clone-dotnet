@@ -70,6 +70,9 @@ public sealed class ClientSession : IDisposable
     /// <summary>Set when the last command blocked (BLPOP...): the connection waits for it before reading on.</summary>
     public BlockedClient? PendingBlock { get; set; }
 
+    /// <summary>The last wait this client started; CLIENT LIST shows flags=b while it is still waiting.</summary>
+    public BlockedClient? CurrentBlock { get; set; }
+
     public BatchCompletion Completion { get; } = new();
 
     /// <summary>Per-connection scratch state owned by the executor (sharded mode's per-shard proxies).</summary>
