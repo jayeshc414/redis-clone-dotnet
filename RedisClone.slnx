@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/bench/">
+    <Project Path="bench/RedisClone.Benchmarks/RedisClone.Benchmarks.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/RedisClone.Core/RedisClone.Core.csproj" />
+    <Project Path="src/RedisClone.Server/RedisClone.Server.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/RedisClone.Tests/RedisClone.Tests.csproj" />
+  </Folder>
+</Solution>

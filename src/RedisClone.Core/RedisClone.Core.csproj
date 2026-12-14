@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>RedisClone</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="RedisClone.Tests" />
+    <InternalsVisibleTo Include="RedisClone.Benchmarks" />
+  </ItemGroup>
+</Project>
