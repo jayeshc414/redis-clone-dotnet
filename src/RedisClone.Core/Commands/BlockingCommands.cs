@@ -54,10 +54,16 @@ public static class BlockingCommands
             return false;
         }
 
-        // Redis converts to long long milliseconds; values that overflow come out negative there.
-        if (seconds < 0 || double.IsInfinity(seconds) || seconds * 1000 >= long.MaxValue / 2)
+        if (seconds < 0)
         {
             ctx.Writer.WriteError("ERR timeout is negative");
+            return false;
+        }
+
+        // Redis 7.2+ (7.0 said "negative" here, after its long long conversion overflowed).
+        if (double.IsInfinity(seconds) || seconds * 1000 >= long.MaxValue / 2)
+        {
+            ctx.Writer.WriteError("ERR timeout is out of range");
             return false;
         }
 

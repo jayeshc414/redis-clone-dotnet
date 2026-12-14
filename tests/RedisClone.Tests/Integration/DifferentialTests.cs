@@ -133,7 +133,7 @@ public class DifferentialTests(ServerFixture ours, RealRedisFixture real) : ICla
             ["BLMPOP", "0", "1", "d:none", "LEFT"], ["EXEC"],
             ["SET", "d:bs", "str"], ["BLPOP", "d:bs", "0"], ["BZPOPMIN", "d:bs", "0"], ["BLMOVE", "d:bs", "d:bd", "LEFT", "LEFT", "0"],
             ["RPUSH", "d:bl", "v"], ["BLMOVE", "d:bl", "d:bs", "LEFT", "LEFT", "0"], ["LLEN", "d:bl"],
-            ["BLPOP", "d:bl", "-1"], ["BLPOP", "d:bl", "abc"], ["BLPOP", "d:bl", "inf"], ["BLPOP", "d:bl"],
+            ["BLPOP", "d:bl", "-1"], ["BLPOP", "d:bl", "abc"], ["BLPOP", "d:bl"], // "inf" is worded differently by 7.0 and 7.2+
             ["LMPOP", "0", "d:bl", "LEFT"], ["LMPOP", "1", "d:bl", "UP"], ["LMPOP", "1", "d:bl", "LEFT", "COUNT", "0"],
             ["LMPOP", "1", "d:bl", "LEFT", "COUNT", "1", "COUNT", "1"], ["LMPOP", "3", "d:bl", "LEFT"], ["BLMPOP", "0", "0", "d:bl", "LEFT"],
             ["ZMPOP", "1", "d:bz", "SIDEWAYS"], ["BZMPOP", "x", "1", "d:bz", "MIN"], ["BLMOVE", "d:bl", "d:bd", "UP", "LEFT", "0"],

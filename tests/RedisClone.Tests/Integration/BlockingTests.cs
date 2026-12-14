@@ -139,7 +139,7 @@ public class BlockingTests(ServerFixture fx) : IClassFixture<ServerFixture>
         using var c = Client();
         Assert.Equal("ERR timeout is negative", Error(c.Command("BLPOP", "k", "-1")));
         Assert.Equal("ERR timeout is not a float or out of range", Error(c.Command("BLPOP", "k", "soon")));
-        Assert.Equal("ERR timeout is negative", Error(c.Command("BZPOPMIN", "k", "inf")));
+        Assert.Equal("ERR timeout is out of range", Error(c.Command("BZPOPMIN", "k", "inf")));
     }
 
     [Fact]
