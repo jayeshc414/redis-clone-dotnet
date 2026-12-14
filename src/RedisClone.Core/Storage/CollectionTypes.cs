@@ -45,15 +45,15 @@ public sealed class RedisHash : RedisObject
 
 public sealed class RedisSet : RedisObject
 {
-    public RedisSet()
-    {
-        Members = new HashSet<byte[]>(ByteArrayComparer.Instance);
-        Lookup = Members.GetAlternateLookup<ReadOnlySpan<byte>>();
-    }
+    public RedisSet() => Members = new DataStructures.IndexedSet();
 
-    public HashSet<byte[]> Members { get; }
+    public RedisSet(int capacity) => Members = new DataStructures.IndexedSet(capacity);
 
-    public HashSet<byte[]>.AlternateLookup<ReadOnlySpan<byte>> Lookup { get; }
+    /// <summary>Dense, randomly indexable members (SPOP/SRANDMEMBER in O(1)).</summary>
+    public DataStructures.IndexedSet Members { get; }
+
+    /// <summary>Span-keyed membership: SISMEMBER/SREM probe with the network bytes, no allocation.</summary>
+    public DataStructures.IndexedSet Lookup => Members;
 
     public override RedisType Type => RedisType.Set;
 
@@ -61,7 +61,7 @@ public sealed class RedisSet : RedisObject
 
     public override RedisObject Clone()
     {
-        var c = new RedisSet();
+        var c = new RedisSet(Members.Count);
         foreach (var m in Members) c.Members.Add(m);
         return c;
     }

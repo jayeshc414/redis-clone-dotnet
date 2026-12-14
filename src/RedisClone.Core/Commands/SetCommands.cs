@@ -82,6 +82,7 @@ public static class SetCommands
     /// <summary>
     /// Picks random indexes in [0, length): distinct when count &gt;= 0 (at most length of them),
     /// with repetition when count &lt; 0 (exactly |count|). Same contract as SRANDMEMBER/HRANDFIELD.
+    /// Costs O(count), not O(length), unless count is a large fraction of length.
     /// </summary>
     internal static List<int> PickRandom(int length, long count, Random random)
     {
@@ -93,8 +94,21 @@ public static class SetCommands
             return result;
         }
 
-        // Partial Fisher-Yates over an index array: uniform, no duplicates.
         int n = (int)Math.Min(count, length);
+        if ((long)n * 3 < length)
+        {
+            // Few picks from many: rejection sampling, expected O(n) with < 1.5 tries per pick.
+            var seen = new HashSet<int>(n);
+            while (result.Count < n)
+            {
+                int i = random.Next(length);
+                if (seen.Add(i)) result.Add(i);
+            }
+
+            return result;
+        }
+
+        // A large share: partial Fisher-Yates over an index array, uniform and without duplicates.
         var idx = new int[length];
         for (int i = 0; i < length; i++) idx[i] = i;
         for (int i = 0; i < n; i++)
@@ -132,30 +146,34 @@ public static class SetCommands
             return;
         }
 
-        var members = s.Members.ToArray();
-        var picks = PickRandom(members.Length, count < 0 ? 1 : count, ctx.Shard.Random);
-        if (count < 0) ctx.Writer.WriteBulkString(members[picks[0]]);
-        else ctx.Writer.WriteSetHeader(picks.Count);
+        var members = s.Members;
+        var picks = PickRandom(members.Count, count < 0 ? 1 : count, ctx.Shard.Random);
+        // Resolve every pick before removing anything: removal moves members between positions.
+        var popped = new byte[picks.Count][];
+        for (int i = 0; i < picks.Count; i++) popped[i] = members[picks[i]];
+
+        if (count < 0) ctx.Writer.WriteBulkString(popped[0]);
+        else ctx.Writer.WriteSetHeader(popped.Length);
 
         // SPOP is random, so it is propagated as the deterministic SREM of what was actually popped.
-        var srem = new ReadOnlyMemory<byte>[picks.Count + 2];
+        var srem = new ReadOnlyMemory<byte>[popped.Length + 2];
         srem[0] = "SREM"u8.ToArray();
         srem[1] = a[1];
-        for (int i = 0; i < picks.Count; i++)
+        for (int i = 0; i < popped.Length; i++)
         {
-            var m = members[picks[i]];
+            var m = popped[i];
             if (count >= 0) ctx.Writer.WriteBulkString(m);
-            s.Members.Remove(m);
+            members.Remove(m);
             srem[i + 2] = m;
         }
 
-        if (picks.Count > 0)
+        if (popped.Length > 0)
         {
-            ctx.KeyModified(a[1].Span, picks.Count);
+            ctx.KeyModified(a[1].Span, popped.Length);
             ctx.Propagate(srem);
         }
 
-        ctx.DeleteIfEmpty(a[1].Span, s.Members.Count);
+        ctx.DeleteIfEmpty(a[1].Span, members.Count);
     }
 
     private static void SRandMember(CommandContext ctx, ReadOnlySpan<ReadOnlyMemory<byte>> a)
@@ -170,11 +188,11 @@ public static class SetCommands
 
         if (hasCount && !Args.ReadLong(ctx, a[2], out count)) return;
         if (!ctx.TryLookup<RedisSet>(a[1].Span, false, out _, out var s)) return;
-        var members = s?.Members.ToArray() ?? [];
-        var picks = PickRandom(members.Length, count, ctx.Shard.Random);
+        var members = s?.Members ?? new DataStructures.IndexedSet();
+        var picks = PickRandom(members.Count, count, ctx.Shard.Random);
         if (!hasCount)
         {
-            if (members.Length == 0) ctx.Writer.WriteNull();
+            if (members.Count == 0) ctx.Writer.WriteNull();
             else ctx.Writer.WriteBulkString(members[picks[0]]);
             return;
         }

@@ -1,19 +1,46 @@
 # redis-clone-dotnet
 
-A Redis-compatible key-value server written in modern .NET (10, LTS), built as a deep dive into
-memory, async I/O and performance. See [docs/PLAN.md](docs/PLAN.md) for the milestone plan.
+A Redis-compatible key-value server in modern .NET (10, LTS), written to go deep on memory,
+async I/O and performance, and to be explainable line by line. Real clients work against it unchanged:
+StackExchange.Redis, `redis-cli` (including `--pipe`, `--scan` and `--replica`) and `redis-benchmark`.
 
-## Run it in Docker
+* **Protocol**: zero-allocation RESP2/RESP3 parser over `ReadOnlySequence<byte>` (0 B per command,
+  ~49 ns per pipelined GET), pooled buffers, RESP3 → RESP2 downgrade in the writer.
+* **Network**: `System.IO.Pipelines` socket transport (Kestrel-style receive/send loops), pipelining,
+  backpressure, allocation-free await of the executor via a reusable `IValueTaskSource`.
+* **Data**: strings (int encoding), lists (ring-buffer deque), hashes, sets (O(1) random access),
+  sorted sets on a **hand-written skip list** with rank spans; a keyspace hash table with
+  **incremental rehash** and resize-safe SCAN; lazy plus adaptive active expiry.
+* **Commands**: ~150, including GET/SET (EX/PX/EXAT/PXAT/NX/XX/GET/KEEPTTL), INCR family, MGET/MSET,
+  EXPIRE family, SCAN family, list/hash/set/sorted-set commands, pub/sub (+ patterns, RESP3 pushes),
+  MULTI/EXEC/WATCH, INFO/CONFIG/CLIENT/HELLO/COMMAND, persistence and replication commands.
+* **Concurrency**: Redis' single-threaded executor *or* a shared-nothing sharded executor
+  (key-hash routing, ordered barriers for cross-shard commands, scatter/gather MGET/MSET/DEL).
+* **Persistence**: snapshots (own format, CRC64) and a Redis-7-style multi-part AOF with background
+  rewrite and group commit; crash/restart recovery tests.
+* **Replication**: PSYNC2-style primary/replica with full and partial resync, failover without
+  full resync, `WAIT`, read-only replicas.
+* **Shipping**: Native AOT (3.6 MB binary, 12–19 ms startup), 26 MB distroless Docker image.
+
+## Quick start
 
 ```bash
+# Docker
 docker build -t redis-clone .
 docker run -d -p 6379:6379 -v redis-clone-data:/data redis-clone --appendonly yes
 redis-cli ping
+
+# or from source (.NET 10 SDK)
+dotnet run -c Release --project src/RedisClone.Server -- --port 6379
+dotnet publish src/RedisClone.Server -c Release -r linux-x64 -o out   # Native AOT binary: out/redis-clone
 ```
 
-The image is ~26 MB: a 3.6 MB Native AOT binary on Ubuntu chiseled `runtime-deps` (non-root, no shell).
+Common options (all also settable with `CONFIG SET` where Redis allows it): `--port`, `--bind`,
+`--execution-mode single|sharded`, `--shards N`, `--pipeline-ordering strict|relaxed`, `--appendonly
+yes`, `--appendfsync always|everysec|no`, `--save "900 1 300 10"`, `--dir`, `--requirepass`,
+`--replicaof host port`.
 
-## Replication
+### Replication
 
 ```bash
 redis-clone --port 6379 &
@@ -22,6 +49,91 @@ redis-cli -p 6379 set k v && redis-cli -p 6379 wait 1 1000 && redis-cli -p 6380 
 redis-cli -p 6380 replicaof no one                     # promote
 ```
 
-Asynchronous PSYNC2-style replication: full sync from a snapshot, a backlog for partial resync,
-failover without a full resync for sibling replicas, `WAIT`, `ROLE`, `INFO replication`, read-only
-replicas that never expire keys on their own. See [docs/learning/M8-replication.md](docs/learning/M8-replication.md).
+## Performance against Redis
+
+Both servers in Docker on the same pinned CPUs, `redis-benchmark -c 50`, 3-byte values, no persistence.
+Full tables with p50/p99 latency for 15 commands: [benchmarks/results/m9-vs-redis.md](benchmarks/results/m9-vs-redis.md).
+
+| 2 cores, pipeline 16 (ops/s) | Redis 7.4 (2 I/O threads) | redis-clone (single executor) | ratio |
+|---|---:|---:|---:|
+| GET | 999k | 888k | 0.89× |
+| SET | 1142k | 614k | 0.54× |
+| INCR | 999k | 1000k | 1.00× |
+| LPUSH | 1332k | 1332k | 1.00× |
+| LPOP | 1332k | 1600k | 1.20× |
+| HSET | 999k | 1000k | 1.00× |
+| ZADD | 347k | 258k | 0.74× |
+| LRANGE_100 | 307k | 470k | 1.53× |
+| MSET (10 keys) | 296k | 363k | 1.23× |
+
+| other measurements | Redis | redis-clone |
+|---|---:|---:|
+| unpipelined (P1) GET / SET, 2 cores | 200k / 200k | 100k / 92k |
+| memory per key, 1M small strings | 94 B | 263–297 B |
+| replication: partial resync / full sync of 1M keys | 61 ms / 2.7 s | 66 ms / 1.3 s |
+| startup (Native AOT) / idle RSS | – | 12–19 ms / 10 MB |
+| Docker image | 170 MB (`redis:7.4`) | 26 MB |
+
+In short: pipelined throughput is at or near Redis for most commands. Unpipelined it's about half,
+because each round trip hops between an I/O thread and the executor thread (Redis does both on one
+thread). Memory per key is about 3× Redis' because the .NET object layout costs 3–4 heap objects per
+key. Both are analysed in the results and [architecture](docs/ARCHITECTURE.md) docs.
+
+## How it works
+
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) follows a command from socket to reply and covers the
+storage, executor, persistence and replication designs, with the main trade-offs and their measured
+costs.
+
+Each milestone has a learning note: key concepts, what could break in production, and a short quiz.
+
+| milestone | note | results |
+|---|---|---|
+| M1 RESP protocol | [M1-resp-protocol](docs/learning/M1-resp-protocol.md) | [parser/writer benchmarks](benchmarks/results/m1-protocol.md) |
+| M2 server core, strings, expiry | [M2-server-core](docs/learning/M2-server-core.md) | [baseline](benchmarks/results/m2-baseline.md) |
+| M3 data types, skip list | [M3-data-types](docs/learning/M3-data-types.md) | [data structures](benchmarks/results/m3-data-structures.md) |
+| M4 pub/sub, transactions | [M4-pubsub-transactions](docs/learning/M4-pubsub-transactions.md) | [pub/sub](benchmarks/results/m4-pubsub.md) |
+| M5 persistence | [M5-persistence](docs/learning/M5-persistence.md) | [snapshots, AOF, group commit](benchmarks/results/m5-persistence.md) |
+| M6 multi-core | [M6-sharding](docs/learning/M6-sharding.md) | [single vs sharded](benchmarks/results/m6-sharding.md) |
+| M7 Native AOT, Docker | [M7-native-aot-docker](docs/learning/M7-native-aot-docker.md) | [AOT vs JIT](benchmarks/results/m7-aot.md) |
+| M8 replication | [M8-replication](docs/learning/M8-replication.md) | [replication vs Redis](benchmarks/results/m8-replication.md) |
+| M9 benchmarking | [M9-benchmarking](docs/learning/M9-benchmarking.md) | [vs Redis in Docker](benchmarks/results/m9-vs-redis.md) |
+
+The milestone plan is in [docs/PLAN.md](docs/PLAN.md).
+
+## Testing
+
+```bash
+dotnet test -c Release          # needs redis-server and redis-cli on PATH for the compatibility suites
+```
+
+337 tests, 90.5% line coverage and 82.9% branch coverage (Microsoft.Testing.Platform code coverage).
+
+* **Unit tests**: parser at every byte boundary, skip list invariants, keyspace rehash and SCAN
+  guarantees, expiry with a fake clock, snapshot/AOF formats, backlog ring.
+* **Differential tests**: the same command scripts run against this server and a real `redis-server`,
+  and the replies must match byte for byte (strings, lists, hashes, sets, sorted sets, expiry, transactions,
+  pub/sub, errors).
+* **Real clients**: StackExchange.Redis and `redis-cli` suites, including pipe mode and replica mode.
+* **Recovery and replication**: restart and simulated-crash recovery, truncated AOF, full and partial
+  resync, failover, replica expiry semantics, all repeated on the sharded executor.
+* **CI** (GitHub Actions): build with warnings as errors, tests with coverage, Native AOT publish and
+  smoke tests (single, sharded, replication), Docker image build with a < 30 MB size gate and a container
+  restart-persistence check.
+
+## Benchmarks
+
+```bash
+dotnet run -c Release --project bench/RedisClone.Benchmarks       # BenchmarkDotNet: parser, data structures
+benchmarks/scripts/vs-redis.sh                                     # vs real Redis, both in Docker
+benchmarks/scripts/sharding.sh out/redis-clone                     # single vs sharded executor
+benchmarks/scripts/persistence.sh out/redis-clone                  # snapshot / AOF costs
+benchmarks/scripts/replication.sh out/redis-clone                  # replication cost, lag, resync
+```
+
+## Limitations
+
+No Lua scripting, streams, cluster mode, ACLs, TLS, keyspace notifications, blocking list commands or
+eviction (`maxmemory`). Snapshots use their own format, so RDB files and replication with real
+`redis-server` instances aren't interchangeable. See the "what could break in production" sections of
+the learning notes for the operational limits.

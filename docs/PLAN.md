@@ -14,7 +14,7 @@ Each milestone ends with: tests passing locally, a green GitHub Actions run, and
 | M6 ✅ | Multi-core | Sharded executor (N shard threads, key-hash routing, cross-shard MGET/MSET/DEL/MULTI), configuration switch, redis-benchmark numbers for single vs sharded | Trade-off write-up with measured numbers |
 | M7 ✅ | Native AOT and Docker | AOT publish, startup time and RSS measurements, chiseled/distroless image, CI image build | Image under 30 MB, CI builds it, smoke test runs against the container |
 | M8 ✅ | Replication (stretch) | `REPLICAOF`, full sync via snapshot, command stream propagation, `INFO replication`, read-only replicas | Integration test: write on primary, read on replica |
-| M9 | Benchmarks and docs | redis-benchmark comparison against real Redis in Docker, results in `benchmarks/results`, architecture overview, README with numbers | All docs complete |
+| M9 ✅ | Benchmarks and docs | redis-benchmark comparison against real Redis in Docker, results in `benchmarks/results`, architecture overview, README with numbers | All docs complete |
 
 ## Cross-cutting rules
 

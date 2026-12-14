@@ -1,0 +1,5 @@
+redis-1core,3.1,92.9
+clone-1core,2.5,253.1
+redis-2core-io-threads,3.6,93.3
+clone-2core-single,2.5,286.1
+clone-2core-sharded,2.7,286.1
