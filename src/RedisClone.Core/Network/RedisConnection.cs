@@ -51,11 +51,20 @@ public sealed class RedisConnection
                         break;
                     }
 
+                    int countBefore = _batch.Count;
                     var status = CommandParser.TryParse(ref buffer, _batch, out var error);
                     if (status == ParseStatus.Incomplete) break;
                     if (status == ParseStatus.Error)
                     {
                         protocolError = error;
+                        break;
+                    }
+
+                    // WAIT ends the batch: its reply comes after an asynchronous wait, and any command
+                    // pipelined behind it must not run (or reply) before that.
+                    if (_batch.Count > countBefore && IsWait(_batch[_batch.Count - 1]))
+                    {
+                        batchFull = true;
                         break;
                     }
                 }
@@ -65,6 +74,14 @@ public sealed class RedisConnection
                     Session.LastInteractionMs = Environment.TickCount64;
                     // Arguments point into `buffer`: it must not be released until execution finishes.
                     await _server.Executor.ExecuteAsync(Session, _batch).ConfigureAwait(false);
+                }
+
+                if (Session.PendingWait is { } wait && _server.Replication is { } replication)
+                {
+                    Session.PendingWait = null;
+                    await FlushAsync().ConfigureAwait(false);
+                    int acked = await replication.WaitAsync(wait.Offset, wait.Replicas, wait.TimeoutMs, cancellationToken).ConfigureAwait(false);
+                    lock (Session.OutputLock) Session.Writer.WriteInteger(acked);
                 }
 
                 if (protocolError is not null)
@@ -116,12 +133,17 @@ public sealed class RedisConnection
         }
     }
 
+    private static bool IsWait(ReadOnlySpan<ReadOnlyMemory<byte>> args) =>
+        args.Length == 3 && Commands.Args.Is(args[0], "WAIT"u8);
+
     /// <summary>Called (from any thread) after a push was written to this client's buffer.</summary>
     private void ScheduleFlush(ClientSession session)
     {
-        if (session.PendingPushBytes > _server.Config.PubSubOutputLimit)
+        long limit = session.OutputLimit > 0 ? session.OutputLimit : _server.Config.PubSubOutputLimit;
+        if (session.PendingPushBytes > limit)
         {
-            // A subscriber that cannot keep up would otherwise grow without bound (client-output-buffer-limit).
+            // A subscriber or replica that cannot keep up would otherwise grow without bound
+            // (client-output-buffer-limit). A dropped replica reconnects and resyncs.
             session.CloseRequested = true;
             session.CloseConnection?.Invoke(session);
             return;

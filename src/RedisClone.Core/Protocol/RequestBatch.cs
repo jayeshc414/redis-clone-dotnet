@@ -82,6 +82,16 @@ public sealed class RequestBatch : IDisposable
         _pendingStart = -1;
     }
 
+    /// <summary>Drops the last parsed command (the replica link handles REPLCONF GETACK itself).</summary>
+    internal void RemoveLast()
+    {
+        if (_commandCount == 0) return;
+        _commandCount--;
+        int start = _starts[_commandCount];
+        _args.AsSpan(start, _argCount - start).Clear();
+        _argCount = start;
+    }
+
     /// <summary>Forget all commands. Clears the slices so the GC is not kept from reclaiming pipe memory.</summary>
     public void Reset()
     {

@@ -40,7 +40,7 @@ public class RecoveryTests : IDisposable
     }
 
     /// <summary>A canonical text dump of every database, for before/after comparison.</summary>
-    private static string Dump(RawClient c)
+    internal static string Dump(RawClient c)
     {
         var sb = new StringBuilder();
         for (int db = 0; db < 16; db++)
@@ -71,7 +71,7 @@ public class RecoveryTests : IDisposable
     private static IEnumerable<string> Pairs(string?[] flat) =>
         Enumerable.Range(0, flat.Length / 2).Select(i => $"{flat[2 * i]}={flat[(2 * i) + 1]}").Order(StringComparer.Ordinal);
 
-    private static void Workload(RawClient c, int seed, int n = 400)
+    internal static void Workload(RawClient c, int seed, int n = 400)
     {
         var rnd = new Random(seed);
         for (int i = 0; i < n; i++)

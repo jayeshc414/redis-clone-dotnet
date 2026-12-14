@@ -51,6 +51,7 @@ public sealed class CommandTable
         PubSubCommands.Register(t);
         TransactionCommands.Register(t);
         PersistenceCommands.Register(t);
+        ReplicationCommands.Register(t);
 
         // Commands whose keys are counted by an argument.
         t.Find("zunionstore"u8)!.KeyFinder = CommandDef.NumKeys(2, 1);

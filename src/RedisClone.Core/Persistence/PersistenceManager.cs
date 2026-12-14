@@ -186,7 +186,7 @@ public sealed class PersistenceManager : IDisposable
     private void OpenWriter(string incrName)
     {
         _aof = new AofWriter(Path.Combine(AofDir, incrName), () => Config.AppendFsync);
-        _state.Propagator = _aof;
+        _state.AofPropagator = _aof;
     }
 
     // ---------------------------------------------------------------- snapshots
@@ -413,10 +413,20 @@ public sealed class PersistenceManager : IDisposable
         }
         else if (!Config.AppendOnly && _aof is not null)
         {
-            _state.Propagator = null;
+            _state.AofPropagator = null;
             _aof.Dispose();
             _aof = null;
         }
+    }
+
+    /// <summary>
+    /// A replica just replaced its whole dataset with the primary's snapshot: the AOF no longer
+    /// describes it, so start over with a rewrite (Redis restarts the AOF after a full sync too).
+    /// </summary>
+    public void OnDatasetReplaced()
+    {
+        _state.ResetDirty();
+        if (_aof is not null && !RewriteInProgress) StartRewrite(synchronous: false);
     }
 
     /// <summary>Called once on shutdown (executor quiescent): finish background work, fsync, final save.</summary>

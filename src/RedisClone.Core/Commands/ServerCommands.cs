@@ -559,6 +559,7 @@ public static class ServerCommands
             sb.Append(inv, $"gc_gen1_collections:{GC.CollectionCount(1)}\r\n");
             sb.Append(inv, $"gc_gen2_collections:{GC.CollectionCount(2)}\r\n");
             sb.Append(inv, $"gc_pause_time_percentage:{gc.PauseTimePercentage}\r\n");
+            sb.Append(inv, $"gc_total_pause_ms:{(long)GC.GetTotalPauseDuration().TotalMilliseconds}\r\n");
             sb.Append(inv, $"gc_server:{(GCSettings.IsServerGC ? 1 : 0)}\r\n");
             sb.Append("maxmemory:0\r\nmaxmemory_policy:noeviction\r\n");
             sb.Append("\r\n");
@@ -587,6 +588,12 @@ public static class ServerCommands
             sb.Append(inv, $"total_commands_processed:{cmds}\r\n");
             sb.Append(inv, $"instantaneous_ops_per_sec:{ops}\r\n");
             sb.Append(inv, $"rejected_connections:{server.RejectedConnections}\r\n");
+            if (server.Replication is { } repl)
+            {
+                var (full, ok, err) = repl.SyncStats;
+                sb.Append(inv, $"sync_full:{full}\r\nsync_partial_ok:{ok}\r\nsync_partial_err:{err}\r\n");
+            }
+
             sb.Append(inv, $"expired_keys:{expired}\r\n");
             sb.Append(inv, $"keyspace_hits:{hits}\r\n");
             sb.Append(inv, $"keyspace_misses:{misses}\r\n");

@@ -57,9 +57,13 @@ public sealed class ServerConfig
         Add("save", () => SaveRules, v => SaveRules = Persistence.SaveRule.Normalize(v));
         Add("aof-load-truncated", () => AofLoadTruncated ? "yes" : "no", v => AofLoadTruncated = ParseBool(v));
         Add("aof-use-rdb-preamble", () => "yes", _ => { });
-        Add("replicaof", () => ReplicaOf ?? "", v => ReplicaOf = v.Length == 0 ? null : v);
+        Add("replicaof", () => ReplicaOf ?? "", v => ReplicaOf = v.Length == 0 || v.Equals("no one", StringComparison.OrdinalIgnoreCase) ? null : v, mutable: false);
+        Add("masterauth", () => MasterAuth ?? "", v => MasterAuth = v.Length == 0 ? null : v);
+        Add("repl-backlog-size", () => ReplBacklogSize.ToString(CultureInfo.InvariantCulture), v => ReplBacklogSize = ParseInt(v, 16 * 1024, int.MaxValue));
+        Add("repl-ping-replica-period", () => ReplPingReplicaPeriod.ToString(CultureInfo.InvariantCulture), v => ReplPingReplicaPeriod = ParseInt(v, 1, int.MaxValue));
+        Add("repl-timeout", () => ReplTimeout.ToString(CultureInfo.InvariantCulture), v => ReplTimeout = ParseInt(v, 1, int.MaxValue));
         Add("replica-read-only", () => ReplicaReadOnly ? "yes" : "no", v => ReplicaReadOnly = ParseBool(v));
-        Add("client-output-buffer-limit", () => $"normal 0 0 0 replica 268435456 67108864 60 pubsub {PubSubOutputLimit} 8388608 60", _ => { });
+        Add("client-output-buffer-limit", () => $"normal 0 0 0 replica {ReplicaOutputLimit} 67108864 60 pubsub {PubSubOutputLimit} 8388608 60", _ => { });
         Add("proto-max-bulk-len", () => Protocol.RespLimits.MaxBulkLength.ToString(CultureInfo.InvariantCulture), _ => { }, mutable: false);
         Add("maxmemory", () => "0", _ => { });
         Add("maxmemory-policy", () => "noeviction", _ => { });
@@ -89,6 +93,13 @@ public sealed class ServerConfig
     public bool AofLoadTruncated { get; set; } = true;
     public string? ReplicaOf { get; set; }
     public bool ReplicaReadOnly { get; set; } = true;
+    public string? MasterAuth { get; set; }
+    /// <summary>Bytes of replication stream kept for partial resynchronisation (PSYNC CONTINUE).</summary>
+    public int ReplBacklogSize { get; set; } = 1024 * 1024;
+    public int ReplPingReplicaPeriod { get; set; } = 10;
+    public int ReplTimeout { get; set; } = 60;
+    /// <summary>A replica whose unsent stream exceeds this is dropped (it then needs a full resync).</summary>
+    public long ReplicaOutputLimit { get; set; } = 256L * 1024 * 1024;
     public long PubSubOutputLimit { get; set; } = 32L * 1024 * 1024;
     public string LogLevel { get; set; } = "notice";
 

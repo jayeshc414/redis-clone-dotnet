@@ -2,6 +2,17 @@ namespace RedisClone.Storage;
 
 public delegate void KeyTouchedHandler(Database db, ReadOnlySpan<byte> key);
 
+/// <summary>How lookups treat keys whose TTL has passed.</summary>
+public enum ExpiryPolicy : byte
+{
+    /// <summary>Primary: delete on access (lazy expiry) and propagate DEL.</summary>
+    Active,
+    /// <summary>Replica serving a read: report the key as missing but leave it; only the primary's DEL removes it.</summary>
+    Passive,
+    /// <summary>Replica applying the primary's stream: the key exists until the primary says otherwise.</summary>
+    Ignore,
+}
+
 /// <summary>
 /// One logical database (SELECT n). Not thread-safe by design: exactly one executor thread owns it,
 /// which is what lets every operation run without locks.
@@ -29,6 +40,9 @@ public sealed class Database
 
     public long ExpiredKeys { get; private set; }
 
+    /// <summary>Set per command by the shard: replicas never expire keys on their own (see <see cref="ExpiryPolicy"/>).</summary>
+    public ExpiryPolicy Expiry { get; set; }
+
     /// <summary>
     /// Lookup with lazy expiry: an expired key is deleted the moment anyone touches it, so reads never
     /// see stale data even if active expiry has not caught up yet.
@@ -39,6 +53,12 @@ public sealed class Database
         if (e is null) return null;
         if (e.IsExpired(nowMs))
         {
+            switch (Expiry)
+            {
+                case ExpiryPolicy.Ignore: return e;
+                case ExpiryPolicy.Passive: return null;
+            }
+
             DeleteExpired(e);
             return null;
         }
@@ -79,7 +99,7 @@ public sealed class Database
     {
         var e = _keys.Find(key);
         if (e is null) return false;
-        bool wasLive = !e.IsExpired(nowMs);
+        bool wasLive = Expiry == ExpiryPolicy.Ignore || !e.IsExpired(nowMs);
         RemoveEntry(e);
         if (!wasLive)
         {

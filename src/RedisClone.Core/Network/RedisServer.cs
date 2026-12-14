@@ -20,12 +20,27 @@ public sealed class RedisServer : IAsyncDisposable
             ? new SingleThreadExecutor(State)
             : new ShardedExecutor(State, config.Shards > 0 ? config.Shards : Environment.ProcessorCount);
 
+        var replication = new Replication.ReplicationManager(State);
+        // Stop following the primary before the final save, so the saved data is a consistent cut.
+        ShutdownHooks.Add(_ => State.Executor.RunExclusiveAsync(replication.Dispose));
         State.Persistence = new Persistence.PersistenceManager(State);
         StartupHooks.Add(_ => State.Executor.RunExclusiveAsync(() =>
         {
             State.Persistence.Load();
             Console.WriteLine(State.Persistence.LastLoadSummary);
         }));
+        StartupHooks.Add(_ =>
+        {
+            // --replicaof host port: start following after local data has loaded (a full sync may replace it).
+            if (config.ReplicaOf is { } target)
+            {
+                var parts = target.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length != 2 || !int.TryParse(parts[1], out int port)) throw new ArgumentException($"replicaof: expected 'host port', got '{target}'");
+                return State.Executor.RunExclusiveAsync(() => replication.BecomeReplicaOf(parts[0], port));
+            }
+
+            return Task.CompletedTask;
+        });
         ShutdownHooks.Add(_ => State.Executor.RunExclusiveAsync(State.Persistence.Shutdown));
         State.RequestShutdown = () => _ = Task.Run(StopAsync);
 
@@ -33,6 +48,7 @@ public sealed class RedisServer : IAsyncDisposable
         State.DisconnectHooks.Add(session =>
         {
             State.PubSub.UnsubscribeAll(session, notify: false);
+            replication.OnDisconnect(session);
             return session.Transaction is null
                 ? Task.CompletedTask
                 : State.Executor.RunExclusiveAsync(() =>

@@ -55,6 +55,18 @@ public sealed class ClientSession : IDisposable
     /// <summary>Set once this connection became a replica stream (after SYNC/PSYNC).</summary>
     public bool IsReplica { get; set; }
 
+    /// <summary>Port the replica listens on (REPLCONF listening-port), shown in INFO and ROLE.</summary>
+    public int ReplicaListeningPort { get; set; }
+
+    /// <summary>Queued-output cap in bytes before the client is dropped; 0 means the pub/sub default.</summary>
+    public long OutputLimit { get; set; }
+
+    /// <summary>True while EXEC runs this client's queued commands (WAIT then answers immediately).</summary>
+    public bool InExec { get; set; }
+
+    /// <summary>Set by WAIT: the connection awaits the replicas' acknowledgements before replying.</summary>
+    public (long Offset, int Replicas, long TimeoutMs)? PendingWait { get; set; }
+
     public BatchCompletion Completion { get; } = new();
 
     /// <summary>Per-connection scratch state owned by the executor (sharded mode's per-shard proxies).</summary>

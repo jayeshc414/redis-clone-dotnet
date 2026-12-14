@@ -43,8 +43,43 @@ public sealed class ServerState
     /// <summary>Hooks invoked from the first executor's periodic tick (persistence, replication).</summary>
     public List<Action<long>> CronHooks { get; } = [];
 
-    /// <summary>Hook that receives every executed write command (AOF, replication).</summary>
+    /// <summary>
+    /// Hook that receives every executed write command: the AOF, the replication stream, or both. EXEC
+    /// swaps it temporarily to wrap a transaction in MULTI/EXEC.
+    /// </summary>
     public ICommandPropagator? Propagator { get; set; }
+
+    private ICommandPropagator? _aofPropagator;
+    private ICommandPropagator? _replicationPropagator;
+
+    /// <summary>The AOF writer when appendonly is on. Setting it recomposes <see cref="Propagator"/>.</summary>
+    public ICommandPropagator? AofPropagator
+    {
+        get => _aofPropagator;
+        set { _aofPropagator = value; RebuildPropagator(); }
+    }
+
+    /// <summary>The replication feed once a replica has attached. Setting it recomposes <see cref="Propagator"/>.</summary>
+    public ICommandPropagator? ReplicationPropagator
+    {
+        get => _replicationPropagator;
+        set { _replicationPropagator = value; RebuildPropagator(); }
+    }
+
+    // One target is the common case: call it directly instead of through a fan-out wrapper.
+    private void RebuildPropagator() => Propagator = (_aofPropagator, _replicationPropagator) switch
+    {
+        (null, null) => null,
+        ({ } a, null) => a,
+        (null, { } r) => r,
+        ({ } a, { } r) => new CompositePropagator(a, r),
+    };
+
+    /// <summary>Primary/replica replication; null in the unit-test harness.</summary>
+    public Replication.ReplicationManager? Replication { get; set; }
+
+    /// <summary>True while this server follows a primary (REPLICAOF host port).</summary>
+    public bool IsReplica => Config.ReplicaOf is not null;
 
     /// <summary>Cleanup run when a client disconnects (unsubscribe, unwatch).</summary>
     public List<Func<ClientSession, Task>> DisconnectHooks { get; } = [];
@@ -101,4 +136,22 @@ public interface ICommandPropagator
     /// <summary>True when ending a turn is expensive (an fsync), so the executor should batch many
     /// clients into one turn (group commit) at the cost of holding their replies a little longer.</summary>
     bool WantsGroupCommit => false;
+}
+
+/// <summary>AOF first, then replicas: same order as Redis' propagateNow (AOF, then replication).</summary>
+public sealed class CompositePropagator(ICommandPropagator first, ICommandPropagator second) : ICommandPropagator
+{
+    public void Propagate(int db, ReadOnlySpan<ReadOnlyMemory<byte>> args)
+    {
+        first.Propagate(db, args);
+        second.Propagate(db, args);
+    }
+
+    public void FlushBatch()
+    {
+        first.FlushBatch();
+        second.FlushBatch();
+    }
+
+    public bool WantsGroupCommit => first.WantsGroupCommit || second.WantsGroupCommit;
 }

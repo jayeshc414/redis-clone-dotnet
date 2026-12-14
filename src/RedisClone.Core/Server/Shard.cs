@@ -171,7 +171,12 @@ public sealed class Shard
         var ctx = _ctx;
         ctx.Client = client;
         ctx.Command = def;
-        ctx.Db = Databases[client.DbIndex];
+        var db = ctx.Db = Databases[client.DbIndex];
+        // Replicas never expire keys themselves: the primary's DEL is the only way a key goes away, so
+        // replica and primary cannot diverge because of clock skew or timing.
+        db.Expiry = !_server.IsReplica ? ExpiryPolicy.Active
+            : client.IsPrimaryLink ? ExpiryPolicy.Ignore
+            : def.IsWrite ? ExpiryPolicy.Active : ExpiryPolicy.Passive;
         ctx.Now = now;
         ctx.Dirty = 0;
         ctx.PropagateOverride = null;
@@ -208,7 +213,7 @@ public sealed class Shard
         var budget = TimeSpan.FromMilliseconds(Math.Max(1, 250.0 / _server.Config.Hz));
         foreach (var db in Databases)
         {
-            if (db.ExpiringCount > 0) db.ActiveExpireCycle(now, Random, budget / Databases.Length + TimeSpan.FromMilliseconds(1));
+            if (db.ExpiringCount > 0 && !_server.IsReplica) db.ActiveExpireCycle(now, Random, budget / Databases.Length + TimeSpan.FromMilliseconds(1));
             db.Keys.RehashFor(TimeSpan.FromMilliseconds(1));
         }
 

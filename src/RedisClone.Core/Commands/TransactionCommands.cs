@@ -78,6 +78,7 @@ public static class TransactionCommands
         var outer = server.Propagator;
         var buffer = outer is null ? null : new BufferingPropagator();
         if (buffer is not null) server.Propagator = buffer;
+        client.InExec = true;
         try
         {
             ctx.Writer.WriteArrayHeader(queued.Length);
@@ -90,6 +91,7 @@ public static class TransactionCommands
         }
         finally
         {
+            client.InExec = false;
             if (buffer is not null) server.Propagator = outer;
         }
 

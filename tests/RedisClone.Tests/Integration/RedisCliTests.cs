@@ -67,4 +67,49 @@ public class RedisCliTests(ServerFixture fx) : IClassFixture<ServerFixture>
         var keys = Cli("--scan", "--pattern", "cli:scan:*").Split('\n');
         Assert.Equal(50, keys.Distinct().Count());
     }
+
+    [Fact]
+    public async Task Replica_mode_receives_the_stream()
+    {
+        Assert.SkipUnless(Available, "redis-cli not installed");
+        // redis-cli --replica performs the replica handshake (REPLCONF, SYNC), skips the snapshot and
+        // prints every command the primary propagates. stdbuf: it block-buffers stdout into a pipe.
+        var psi = new ProcessStartInfo("stdbuf", ["-oL", "redis-cli", "-p", fx.Port.ToString(), "--replica"])
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        using var p = new Process { StartInfo = psi };
+        p.OutputDataReceived += (_, e) => { if (e.Data is not null) lines.Enqueue(e.Data); };
+        p.ErrorDataReceived += (_, e) => { if (e.Data is not null) lines.Enqueue("stderr: " + e.Data); };
+        p.Start();
+        p.BeginOutputReadLine();
+        p.BeginErrorReadLine();
+        try
+        {
+            string key = $"cli:repl:{Guid.NewGuid():N}";
+            string expected = $"\"SET\",\"{key}\",\"streamed\"";
+            Assert.True(await Until(() => lines.Any(l => l.Contains("SYNC done", StringComparison.Ordinal))), "no SYNC done: " + string.Join("\n", lines));
+            Cli("SET", key, "streamed");
+            bool seen = await Until(() => lines.Contains(expected));
+            Assert.True(seen, "redis-cli printed:\n" + string.Join("\n", lines));
+        }
+        finally
+        {
+            p.Kill(entireProcessTree: true);
+        }
+    }
+
+    private static async Task<bool> Until(Func<bool> condition)
+    {
+        var sw = Stopwatch.StartNew();
+        while (!condition())
+        {
+            if (sw.ElapsedMilliseconds > 10_000) return false;
+            await Task.Delay(20);
+        }
+
+        return true;
+    }
 }
