@@ -48,3 +48,43 @@ jobs:
         with:
           name: test-results
           path: TestResults
+
+  aot-docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install redis-cli / redis-benchmark
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq redis-tools clang zlib1g-dev
+      - name: Native AOT publish (warnings are errors)
+        run: dotnet publish src/RedisClone.Server -c Release -r linux-x64 -o out/aot
+      - name: Smoke test the native binary (single and sharded)
+        run: |
+          ls -la out/aot
+          out/aot/redis-clone --port 6379 --dir "$RUNNER_TEMP" --appendonly yes &
+          scripts/smoke-test.sh 6379
+          redis-cli -p 6379 shutdown
+          out/aot/redis-clone --port 6380 --execution-mode sharded --shards 2 &
+          scripts/smoke-test.sh 6380
+          redis-cli -p 6380 shutdown nosave
+      - name: Docker image
+        run: docker build -t redis-clone:ci .
+      - name: Image size gate (< 30 MB)
+        run: |
+          size=$(docker image inspect redis-clone:ci --format '{{.Size}}')
+          echo "image size: $((size / 1024 / 1024)) MB" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$size" -lt $((30 * 1024 * 1024))
+      - name: Smoke test the container, including persistence across a restart
+        run: |
+          docker run -d --name rc -p 6390:6379 -v rc-data:/data redis-clone:ci --appendonly yes
+          scripts/smoke-test.sh 6390
+          redis-cli -p 6390 set persisted yes
+          docker restart rc
+          for i in $(seq 50); do redis-cli -p 6390 ping 2>/dev/null | grep -q PONG && break; sleep 0.2; done
+          test "$(redis-cli -p 6390 get persisted)" = yes
+          test "$(redis-cli -p 6390 dbsize)" -gt 10000
+          docker logs rc

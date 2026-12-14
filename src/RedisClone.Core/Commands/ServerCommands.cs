@@ -272,6 +272,7 @@ public static class ServerCommands
                 target.Add(key, new Storage.RedisString(value));
             }
 
+            ctx.Dirty++; // deterministic given the same dataset, so the command itself is logged
             ctx.Writer.WriteOk();
         }
         else

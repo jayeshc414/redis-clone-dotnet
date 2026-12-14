@@ -5,6 +5,10 @@
     <AssemblyName>redis-clone</AssemblyName>
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+    <!-- Native AOT: `dotnet publish -r linux-x64` produces one self-contained native executable. -->
+    <PublishAot>true</PublishAot>
+    <StripSymbols>true</StripSymbols>
+    <OptimizationPreference>Speed</OptimizationPreference>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\RedisClone.Core\RedisClone.Core.csproj" />
