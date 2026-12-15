@@ -8,12 +8,7 @@ cd "$(dirname "$0")/.."
 if ! command -v brew >/dev/null; then
   echo "Homebrew is needed first: see https://brew.sh" >&2; exit 1
 fi
-if command -v dotnet >/dev/null && dotnet --list-sdks | grep -q '^10\.'; then
-  # An old SDK brings old build packages, which NuGet's vulnerability audit rejects (warnings are errors here).
-  if brew list --cask dotnet-sdk >/dev/null 2>&1; then brew upgrade --cask dotnet-sdk || true; fi
-else
-  brew install --cask dotnet-sdk
-fi
+command -v dotnet >/dev/null && dotnet --list-sdks | grep -q '^10\.' || brew install --cask dotnet-sdk
 command -v redis-cli >/dev/null || brew install redis
 
 for port in 6379 6380 5080; do
@@ -22,8 +17,10 @@ for port in 6379 6380 5080; do
   fi
 done
 
+# PublishAot=false: a local run uses the JIT, so the Native AOT compiler package (whose version
+# follows the installed SDK, and which NuGet audit may flag on an older SDK) is not needed.
 echo "Building (first run restores packages, about a minute)..."
-for p in src/RedisClone.Server src/RedisClone.Dashboard; do dotnet build -c Release "$p" -v quiet -nologo; done
+for p in src/RedisClone.Server src/RedisClone.Dashboard; do dotnet build -c Release "$p" -p:PublishAot=false -v quiet -nologo; done
 
 LOGS=$(mktemp -d)
 PERSIST=()
