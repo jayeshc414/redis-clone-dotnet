@@ -57,6 +57,7 @@ public class RecoveryTests : IDisposable
                     "hash" => string.Join(",", Pairs(Array(c.Command("HGETALL", k!)))),
                     "set" => string.Join(",", Array(c.Command("SMEMBERS", k!)).Order(StringComparer.Ordinal)),
                     "zset" => string.Join(",", Array(c.Command("ZRANGE", k!, "0", "-1", "WITHSCORES"))),
+                    "stream" => StreamText(c.Command("XINFO", "STREAM", k!, "FULL", "COUNT", "0")),
                     _ => "?",
                 };
                 long pttl = Int(c.Command("PEXPIRETIME", k!));
@@ -66,6 +67,28 @@ public class RecoveryTests : IDisposable
 
         Ok(c.Command("SELECT", "0"));
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// XINFO STREAM FULL as text, without what legitimately differs between a server and its reloaded copy
+    /// or replica: consumers' seen/active times (set by the local clock) and the radix-tree sizes.
+    /// </summary>
+    internal static string StreamText(RedisClone.Protocol.RespValue v)
+    {
+        if (v.Items is not { } items) return v.ToString();
+        var parts = new List<string>();
+        for (int i = 0; i < items.Length; i++)
+        {
+            if (i + 1 < items.Length && items[i].AsString() is "seen-time" or "active-time" or "radix-tree-keys" or "radix-tree-nodes")
+            {
+                i++;
+                continue;
+            }
+
+            parts.Add(StreamText(items[i]));
+        }
+
+        return "[" + string.Join(" ", parts) + "]";
     }
 
     private static IEnumerable<string> Pairs(string?[] flat) =>
@@ -107,6 +130,51 @@ public class RecoveryTests : IDisposable
 
         c.Command("DEL", "s:k1", "l:k2");
         c.Command("RENAME", "h:k3", "h:renamed");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Streams_and_consumer_groups_survive_a_restart(bool aof)
+    {
+        string before;
+        var s1 = await Start(Config(aof: aof));
+        StreamWorkload.Run(s1.LocalEndPoint!.Port);
+        using (var c = new RawClient(s1.LocalEndPoint!.Port))
+        {
+            before = Dump(c);
+            if (!aof) Ok(c.Command("SAVE"));
+        }
+
+        await s1.DisposeAsync();
+        var s2 = await Start(Config(aof: aof));
+        using (var c = new RawClient(s2.LocalEndPoint!.Port))
+        {
+            Assert.Equal(before, Dump(c));
+            if (aof)
+            {
+                c.Command("BGREWRITEAOF"); // the rewrite stores streams in the snapshot-format base file
+                await WaitForRewrite(c);
+            }
+        }
+
+        await s2.DisposeAsync();
+        await using var s3 = await Start(Config(aof: aof));
+        using var c3 = new RawClient(s3.LocalEndPoint!.Port);
+        Assert.Equal(before, Dump(c3));
+        Assert.Contains("stream", before, StringComparison.Ordinal);
+    }
+
+    private static async Task WaitForRewrite(RawClient c)
+    {
+        for (int i = 0; i < 500; i++)
+        {
+            var info = Bulk(c.Command("INFO", "persistence"))!;
+            if (info.Contains("aof_rewrite_in_progress:0", StringComparison.Ordinal) && info.Contains("aof_last_bgrewrite_status:ok", StringComparison.Ordinal)) return;
+            await Task.Delay(20);
+        }
+
+        throw new TimeoutException("AOF rewrite did not finish");
     }
 
     [Fact]

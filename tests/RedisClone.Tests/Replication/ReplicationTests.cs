@@ -101,6 +101,26 @@ public class ReplicationTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Streams_and_consumer_groups_replicate_deterministically()
+    {
+        var (primary, pc) = await Start();
+        pc.Command("XADD", "{sw}early", "1-1", "a", "1"); // reaches the replica through the full sync
+        var (_, rc) = await Start(Port(primary));
+        await LinkUp(rc);
+        StreamWorkload.Run(Port(primary));
+        await CaughtUp(pc, rc);
+        Assert.Equal(RecoveryTests.Dump(pc), RecoveryTests.Dump(rc));
+
+        // XREAD BLOCK is a read: it may wait on a replica, and the replicated XADD serves it.
+        using var w = new RawClient(Port(_servers[1]));
+        w.Send(CommandHarness.Encode("XREAD", "BLOCK", "0", "STREAMS", "{sw}s", "$"));
+        await Until(() => Bulk(rc.Command("INFO", "clients"))!.Contains("blocked_clients:1\r\n", StringComparison.Ordinal), "replica waiter");
+        var id = Bulk(pc.Command("XADD", "{sw}s", "*", "n", "to-replica"));
+        Assert.Equal(id, w.Read().Items![0].Items![1].Items![0].Items![0].AsString());
+        Assert.StartsWith("READONLY", Error(rc.Command("XREADGROUP", "GROUP", "g", "c", "STREAMS", "{sw}s", ">")));
+    }
+
+    [Fact]
     public async Task Replicas_refuse_blocking_pops_like_any_write()
     {
         var (primary, _) = await Start();
