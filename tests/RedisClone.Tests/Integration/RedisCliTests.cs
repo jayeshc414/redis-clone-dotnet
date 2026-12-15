@@ -54,6 +54,25 @@ public class RedisCliTests(ServerFixture fx) : IClassFixture<ServerFixture>
     }
 
     [Fact]
+    public async Task Xread_block_waits_for_xadd_from_another_cli()
+    {
+        Assert.SkipUnless(Available, "redis-cli not installed");
+        Cli("DEL", "cli:xs");
+        var psi = new ProcessStartInfo("redis-cli", ["-p", fx.Port.ToString(), "XREAD", "BLOCK", "10000", "STREAMS", "cli:xs", "$"]) { RedirectStandardOutput = true };
+        using var waiter = Process.Start(psi)!;
+        var output = waiter.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+        var sw = Stopwatch.StartNew();
+        while (!Cli("CLIENT", "LIST").Contains("cmd=xread", StringComparison.Ordinal) || !Cli("CLIENT", "LIST").Contains("flags=b", StringComparison.Ordinal))
+        {
+            Assert.True(sw.ElapsedMilliseconds < 5000, "redis-cli never blocked");
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
+        Assert.Equal("7-1", Cli("XADD", "cli:xs", "7-1", "sensor", "42"));
+        Assert.Equal("cli:xs\n7-1\nsensor\n42", (await output).TrimEnd('\n'));
+    }
+
+    [Fact]
     public void Resp3_mode()
     {
         Assert.SkipUnless(Available, "redis-cli not installed");

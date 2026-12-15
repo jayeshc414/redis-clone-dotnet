@@ -48,6 +48,51 @@ public class StackExchangeRedisTests(ServerFixture fx) : IClassFixture<ServerFix
     }
 
     [Fact]
+    public async Task Streams_and_consumer_groups_through_the_client_api()
+    {
+        RedisKey key = "{se}stream";
+        await Db.KeyDeleteAsync(key);
+        var first = await Db.StreamAddAsync(key, [new NameValueEntry("temp", "21"), new NameValueEntry("room", "a")]);
+        for (int i = 0; i < 9; i++) await Db.StreamAddAsync(key, "n", i);
+        Assert.Equal(10, await Db.StreamLengthAsync(key));
+        var range = await Db.StreamRangeAsync(key, "-", "+", count: 3);
+        Assert.Equal(first, range[0].Id);
+        Assert.Equal("21", (string?)range[0]["temp"]);
+
+        Assert.True(await Db.StreamCreateConsumerGroupAsync(key, "workers", StreamPosition.Beginning));
+        var batch = await Db.StreamReadGroupAsync(key, "workers", "w1", ">", count: 4);
+        Assert.Equal(4, batch.Length);
+        Assert.Equal(2, await Db.StreamAcknowledgeAsync(key, "workers", [batch[0].Id, batch[1].Id]));
+
+        var pending = await Db.StreamPendingAsync(key, "workers");
+        Assert.Equal(2, pending.PendingMessageCount);
+        Assert.Equal("w1", (string?)pending.Consumers.Single().Name);
+        var detail = await Db.StreamPendingMessagesAsync(key, "workers", 10, "w1");
+        Assert.Equal(batch[2].Id, detail[0].MessageId);
+        Assert.Equal(1, detail[0].DeliveryCount);
+
+        var claimed = await Db.StreamClaimAsync(key, "workers", "w2", 0, [batch[2].Id]);
+        Assert.Equal(batch[2].Id, claimed.Single().Id);
+        var auto = await Db.StreamAutoClaimAsync(key, "workers", "w3", 0, "0-0", 10);
+        Assert.Equal(2, auto.ClaimedEntries.Length);
+
+        var info = await Db.StreamInfoAsync(key);
+        Assert.Equal(10, info.Length);
+        Assert.Equal(1, info.ConsumerGroupCount);
+        Assert.Equal(first, info.FirstEntry.Id);
+        var group = (await Db.StreamGroupInfoAsync(key)).Single();
+        Assert.Equal("workers", group.Name);
+        Assert.Equal(2, group.PendingMessageCount);
+        var consumers = await Db.StreamConsumerInfoAsync(key, "workers");
+        Assert.Equal(["w1", "w2", "w3"], consumers.Select(c => c.Name).Order(StringComparer.Ordinal));
+
+        Assert.Equal(5, await Db.StreamTrimAsync(key, 5));
+        Assert.Equal(1, await Db.StreamDeleteAsync(key, [(await Db.StreamRangeAsync(key, "-", "+", 1))[0].Id]));
+        var read = await Db.StreamReadAsync(key, "0-0");
+        Assert.Equal(4, read.Length);
+    }
+
+    [Fact]
     public async Task Counters()
     {
         await Db.KeyDeleteAsync("se:c");

@@ -96,6 +96,38 @@ public sealed class PageTests : BunitContext, IAsyncLifetime
     }
 
     [Fact]
+    public async Task Keys_page_shows_a_stream_with_its_groups_and_adds_entries()
+    {
+        var c = await Client();
+        await c.ExecuteAsync("XADD", "events", "1-1", "type", "login", "user", "ada");
+        await c.ExecuteAsync("XADD", "events", "2-1", "type", "logout");
+        await c.ExecuteAsync("XGROUP", "CREATE", "events", "audit", "0");
+        await c.ExecuteAsync("XREADGROUP", "GROUP", "audit", "worker", "COUNT", "1", "STREAMS", "events", ">");
+
+        var cut = Render<Keys>();
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("[data-testid=key-table] tbody tr")));
+        Assert.Contains("stream", cut.Find("[data-testid=key-table] tbody tr").TextContent, StringComparison.Ordinal);
+        cut.Find("[data-testid=key-table] tbody tr").Click();
+        cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll("[data-testid=stream-entries] tbody tr").Count));
+        var rows = cut.FindAll("[data-testid=stream-entries] tbody tr");
+        Assert.StartsWith("2-1", rows[0].TextContent.Trim(), StringComparison.Ordinal); // newest first
+        Assert.Contains("type=login  user=ada", rows[1].TextContent, StringComparison.Ordinal);
+        var group = cut.Find("[data-testid=stream-groups] tbody tr").TextContent;
+        Assert.Contains("audit", group, StringComparison.Ordinal);
+        Assert.Contains("1-1", group, StringComparison.Ordinal);
+
+        cut.Find("[data-testid=add-name]").Change("type");
+        cut.Find("[data-testid=add-value]").Change("signup");
+        cut.Find("form.add-row").Submit();
+        cut.WaitForAssertion(() => Assert.Equal(3, cut.FindAll("[data-testid=stream-entries] tbody tr").Count));
+        Assert.Equal(3, (await c.ExecuteAsync("XLEN", "events")).Integer);
+
+        cut.FindAll("[data-testid=stream-entries] tbody tr").Last().QuerySelector("button")!.Click();
+        cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll("[data-testid=stream-entries] tbody tr").Count));
+        Assert.Empty((await c.ExecuteAsync("XRANGE", "events", "1-1", "1-1")).Items!);
+    }
+
+    [Fact]
     public void Console_keeps_transaction_state_on_its_own_connection()
     {
         var cut = Render<RedisClone.Dashboard.Components.Pages.Console>();

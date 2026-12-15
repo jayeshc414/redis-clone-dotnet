@@ -57,16 +57,16 @@
             <form class="stack" @onsubmit="CreateAsync">
                 <label>Type
                     <select @bind="_newType" data-testid="new-type">
-                        @foreach (var t in new[] { "string", "list", "hash", "set", "zset" })
+                        @foreach (var t in new[] { "string", "list", "hash", "set", "zset", "stream" })
                         {
                             <option value="@t">@t</option>
                         }
                     </select>
                 </label>
                 <label>Key <input class="mono" @bind="_newKey" data-testid="new-key-name" required /></label>
-                @if (_newType is "hash" or "zset")
+                @if (_newType is "hash" or "zset" or "stream")
                 {
-                    <label>@(_newType == "hash" ? "Field" : "Member") <input class="mono" @bind="_newName" data-testid="new-key-field" /></label>
+                    <label>@(_newType is "hash" or "stream" ? "Field" : "Member") <input class="mono" @bind="_newName" data-testid="new-key-field" /></label>
                 }
                 @if (_newType != "set")
                 {
@@ -160,6 +160,50 @@
                     <button class="btn" type="submit" data-testid="add"><Icon Name="plus" Size="16" /> @(_detail.Type == "list" ? "Push" : "Add")</button>
                 </form>
             }
+            else if (_detail.Type == "stream")
+            {
+                <table class="table compact entries" data-testid="stream-entries">
+                    <thead><tr><th>ID</th><th>Fields</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (var e in _edits)
+                        {
+                            <tr>
+                                <td class="mono nowrap">@e.Name</td>
+                                <td class="mono">@e.Value</td>
+                                <td class="row-actions"><button class="icon-btn" title="Delete entry" @onclick="() => RemoveAsync(e)"><Icon Name="trash" Size="15" /></button></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                @if (_detail.Truncated)
+                {
+                    <p class="muted">Showing the newest @_detail.Entries.Count of @_detail.Length entries.</p>
+                }
+                <form class="add-row" @onsubmit="AddAsync">
+                    <input class="mono" placeholder="field" aria-label="New field" data-testid="add-name" @bind="_addName" />
+                    <input class="mono" placeholder="value" aria-label="New value" data-testid="add-value" @bind="_addValue" />
+                    <button class="btn" type="submit" data-testid="add"><Icon Name="plus" Size="16" /> XADD</button>
+                </form>
+                @if (_detail.Groups.Count > 0)
+                {
+                    <h3 class="subhead">Consumer groups</h3>
+                    <table class="table compact" data-testid="stream-groups">
+                        <thead><tr><th>Group</th><th class="num">Consumers</th><th class="num">Pending</th><th>Last delivered</th><th class="num">Lag</th></tr></thead>
+                        <tbody>
+                            @foreach (var g in _detail.Groups)
+                            {
+                                <tr>
+                                    <td class="mono">@g.Name</td>
+                                    <td class="num">@g.Consumers</td>
+                                    <td class="num">@g.Pending</td>
+                                    <td class="mono">@g.LastDeliveredId</td>
+                                    <td class="num">@(g.Lag?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+            }
             else
             {
                 <p class="muted">Viewing @_detail.Type values is not supported.</p>
@@ -213,6 +257,7 @@
         "string" => Format.Bytes(_detail.Length),
         "list" => $"{_detail.Length:N0} items",
         "hash" => $"{_detail.Length:N0} fields",
+        "stream" => $"{_detail.Length:N0} entries, {_detail.Groups.Count} groups",
         _ => $"{_detail.Length:N0} members",
     };
 

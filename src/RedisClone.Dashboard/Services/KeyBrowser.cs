@@ -12,6 +12,9 @@ public sealed record ScanPage(string Cursor, IReadOnlyList<KeyRow> Keys);
 /// <summary>A field/value or member/score pair shown in the detail panel.</summary>
 public sealed record Entry(string Name, string Value);
 
+/// <summary>A stream consumer group as XINFO GROUPS reports it; Lag is null when the server cannot know it.</summary>
+public sealed record StreamGroupRow(string Name, long Consumers, long Pending, string LastDeliveredId, long? Lag);
+
 /// <summary>A key's value, loaded according to its type.</summary>
 public sealed class KeyDetail
 {
@@ -21,8 +24,14 @@ public sealed class KeyDetail
     public long Length { get; init; }
     public string? StringValue { get; init; }
 
-    /// <summary>List items (Name = index), hash fields, set members (Value empty) or zset members (Value = score).</summary>
+    /// <summary>
+    /// List items (Name = index), hash fields, set members (Value empty), zset members (Value = score) or
+    /// stream entries, newest first (Name = ID, Value = "field=value" pairs).
+    /// </summary>
     public IReadOnlyList<Entry> Entries { get; init; } = [];
+
+    /// <summary>Stream consumer groups (streams only).</summary>
+    public IReadOnlyList<StreamGroupRow> Groups { get; init; } = [];
 
     /// <summary>True when only the first <see cref="KeyBrowser.MaxItems"/> elements were loaded.</summary>
     public bool Truncated => Length > Entries.Count && Type != "string";
@@ -128,9 +137,36 @@ public static class KeyBrowser
                 return new KeyDetail { Key = key, Type = type, Ttl = ttl, Length = r[0].Integer, Entries = Pairs(r[1]) };
             }
 
+            case "stream":
+            {
+                var r = await client.PipelineAsync([["XLEN", key], ["XREVRANGE", key, "+", "-", "COUNT", MaxItems.ToString(CultureInfo.InvariantCulture)], ["XINFO", "GROUPS", key]], ct);
+                var entries = (r[1].Items ?? []).Select(e => new Entry(e.Items![0].AsString() ?? "", FormatFields(e.Items[1]))).ToList();
+                var groups = (r[2].Items ?? []).Select(ParseGroup).ToList();
+                return new KeyDetail { Key = key, Type = type, Ttl = ttl, Length = r[0].Integer, Entries = entries, Groups = groups };
+            }
+
             default:
                 return new KeyDetail { Key = key, Type = type, Ttl = ttl };
         }
+    }
+
+    private static string FormatFields(RespValue fields)
+    {
+        var items = fields.Items ?? [];
+        var parts = new List<string>(items.Length / 2);
+        for (int i = 0; i + 1 < items.Length; i += 2) parts.Add($"{items[i].AsString()}={items[i + 1].AsString()}");
+        return string.Join("  ", parts);
+    }
+
+    private static StreamGroupRow ParseGroup(RespValue group)
+    {
+        var map = new Dictionary<string, RespValue>(StringComparer.Ordinal);
+        var items = group.Items ?? [];
+        for (int i = 0; i + 1 < items.Length; i += 2) map[items[i].AsString() ?? ""] = items[i + 1];
+        long Int(string name) => map.TryGetValue(name, out var v) ? v.Integer : 0;
+        long? lag = map.TryGetValue("lag", out var l) && !l.IsNull ? l.Integer : null;
+        return new StreamGroupRow(map.GetValueOrDefault("name")?.AsString() ?? "", Int("consumers"), Int("pending"),
+            map.GetValueOrDefault("last-delivered-id")?.AsString() ?? "", lag);
     }
 
     /// <summary>Flat [a, b, c, d] or RESP3 map → [(a, b), (c, d)].</summary>
@@ -145,13 +181,17 @@ public static class KeyBrowser
     public static Task SetStringAsync(IRedisClient client, string key, string value) =>
         Run(client, "SET", key, value, "KEEPTTL");
 
-    /// <summary>Adds an element: list → RPUSH, hash → HSET, set → SADD, zset → ZADD (name = member, value = score).</summary>
+    /// <summary>
+    /// Adds an element: list → RPUSH, hash → HSET, set → SADD, zset → ZADD (name = member, value = score),
+    /// stream → XADD with a generated ID (name = field).
+    /// </summary>
     public static Task AddAsync(IRedisClient client, string type, string key, string name, string value) => type switch
     {
         "list" => Run(client, "RPUSH", key, value),
         "hash" => Run(client, "HSET", key, name, value),
         "set" => Run(client, "SADD", key, name),
         "zset" => Run(client, "ZADD", key, ParseScore(value), name),
+        "stream" => Run(client, "XADD", key, "*", name, value),
         _ => throw new InvalidOperationException($"Cannot add to a {type}"),
     };
 
@@ -185,6 +225,9 @@ public static class KeyBrowser
                 break;
             case "zset":
                 await Run(client, "ZREM", key, name);
+                break;
+            case "stream":
+                await Run(client, "XDEL", key, name);
                 break;
             default:
                 throw new InvalidOperationException($"Cannot remove elements of a {type}");

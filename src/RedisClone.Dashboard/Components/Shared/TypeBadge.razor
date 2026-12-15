@@ -3,5 +3,5 @@
 @code {
     [Parameter, EditorRequired] public string Type { get; set; } = "";
 
-    private string Css => Type is "string" or "list" or "hash" or "set" or "zset" ? Type : "other";
+    private string Css => Type is "string" or "list" or "hash" or "set" or "zset" or "stream" ? Type : "other";
 }

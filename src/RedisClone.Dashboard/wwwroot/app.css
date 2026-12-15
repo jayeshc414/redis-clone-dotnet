@@ -162,6 +162,7 @@ input:focus, select:focus, textarea:focus { border-color: #B9B8B2; box-shadow: 0
 .badge-hash { color: #B54708; background: #FFF6EB; border-color: #F8D9B4; }
 .badge-set { color: #067647; background: #EDFBF3; border-color: #B7E7CC; }
 .badge-zset { color: #C11574; background: #FDF0F7; border-color: #F7C9E2; }
+.badge-stream { color: #0E7090; background: #ECFDFF; border-color: #B9E6F2; }
 .badge-other { color: var(--muted); background: var(--bg); border-color: var(--line); }
 .pill { font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; }
 .pill.ok { background: var(--ok-soft); color: var(--ok); }
@@ -262,3 +263,6 @@ input:focus, select:focus, textarea:focus { border-color: #B9B8B2; box-shadow: 0
     .card { padding: 14px; }
     .add-server input { width: 120px; }
 }
+
+.subhead { font-size: 13px; font-weight: 600; margin: 18px 0 8px; }
+.nowrap { white-space: nowrap; }
