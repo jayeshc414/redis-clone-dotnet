@@ -72,6 +72,11 @@ RESP (redis-clone or real Redis). Pick the server and refresh interval in the to
 
 ### Run the server and dashboard on a Mac
 
+The quick way: `scripts/mac-run.sh` from the repository root installs what is missing (with
+Homebrew), builds, and starts a server on 6379, a replica on 6380 and the dashboard on
+http://localhost:5080, with some sample data. Ctrl+C stops all three. Add `DATA=~/redis-clone-data` in
+front to keep data between runs. Or by hand:
+
 ```bash
 # once: the .NET 10 SDK (and redis-cli, handy for poking at the server)
 brew install --cask dotnet-sdk
