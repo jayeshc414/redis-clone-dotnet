@@ -164,8 +164,8 @@ public sealed class SnapshotWriter : IDisposable
             WriteString(g.Name);
             WriteId(g.LastDelivered);
             WriteVarint(ZigZag(g.EntriesRead));
-            WriteVarint((ulong)g.Consumers.Count);
-            foreach (var c in g.Consumers.Values)
+            WriteVarint((ulong)g.ConsumerCount);
+            foreach (var c in g.Consumers)
             {
                 WriteString(c.Name);
                 WriteInt64(c.SeenTime);
@@ -410,7 +410,7 @@ public sealed class SnapshotReader
             {
                 var cname = ReadString();
                 long seen = ReadInt64();
-                g.Consumers[cname] = new StreamConsumer(cname, seen) { ActiveTime = ReadInt64() };
+                g.AddConsumer(new StreamConsumer(cname, seen) { ActiveTime = ReadInt64() });
             }
 
             for (ulong n = ReadVarint(); n > 0; n--)
@@ -419,7 +419,7 @@ public sealed class SnapshotReader
                 var owner = ReadString();
                 long time = ReadInt64();
                 long count = (long)ReadVarint();
-                g.AddPending(new PendingEntry(id, g.Consumers.GetValueOrDefault(owner), time, count));
+                g.AddPending(new PendingEntry(id, g.FindConsumer(owner), time, count));
             }
 
             s.Groups.Add(g);

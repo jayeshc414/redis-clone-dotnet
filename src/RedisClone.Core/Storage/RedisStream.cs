@@ -342,8 +342,32 @@ public sealed class ConsumerGroup(byte[] name, StreamId lastDelivered, long entr
     /// <summary>The group's pending IDs in order (Pending is the lookup).</summary>
     public SortedSet<StreamId> PendingOrder { get; } = [];
 
-    /// <summary>Consumers by name, in name order like Redis' radix tree.</summary>
-    public SortedDictionary<byte[], StreamConsumer> Consumers { get; } = new(ByteArrayOrdinalComparer.Instance);
+    private readonly SortedDictionary<byte[], StreamConsumer> _consumers = new(ByteArrayOrdinalComparer.Instance);
+    private readonly Dictionary<byte[], StreamConsumer> _byName = new(ByteArrayComparer.Instance);
+
+    /// <summary>Consumers in name order, like Redis' radix tree.</summary>
+    public IEnumerable<StreamConsumer> Consumers => _consumers.Values;
+
+    public int ConsumerCount => _consumers.Count;
+
+    /// <summary>Finds a consumer straight from a slice of the request: no key array per XREADGROUP.</summary>
+    public StreamConsumer? FindConsumer(ReadOnlySpan<byte> name) =>
+        _byName.GetAlternateLookup<ReadOnlySpan<byte>>().TryGetValue(name, out var c) ? c : null;
+
+    public void AddConsumer(StreamConsumer c)
+    {
+        _consumers[c.Name] = c;
+        _byName[c.Name] = c;
+    }
+
+    public StreamConsumer? RemoveConsumer(ReadOnlySpan<byte> name)
+    {
+        var c = FindConsumer(name);
+        if (c is null) return null;
+        _consumers.Remove(c.Name);
+        _byName.Remove(c.Name);
+        return c;
+    }
 
     public void AddPending(PendingEntry p)
     {
@@ -440,15 +464,15 @@ public sealed class RedisStream : RedisObject
         foreach (var g in Groups)
         {
             var cg = new ConsumerGroup(g.Name, g.LastDelivered, g.EntriesRead);
-            foreach (var (name, consumer) in g.Consumers)
+            foreach (var consumer in g.Consumers)
             {
-                cg.Consumers[name] = new StreamConsumer(name, consumer.SeenTime) { ActiveTime = consumer.ActiveTime };
+                cg.AddConsumer(new StreamConsumer(consumer.Name, consumer.SeenTime) { ActiveTime = consumer.ActiveTime });
             }
 
             foreach (var id in g.PendingOrder)
             {
                 var p = g.Pending[id];
-                cg.AddPending(new PendingEntry(id, p.Owner is null ? null : cg.Consumers[p.Owner.Name], p.DeliveryTime, p.DeliveryCount));
+                cg.AddPending(new PendingEntry(id, p.Owner is null ? null : cg.FindConsumer(p.Owner.Name), p.DeliveryTime, p.DeliveryCount));
             }
 
             c.Groups.Add(cg);

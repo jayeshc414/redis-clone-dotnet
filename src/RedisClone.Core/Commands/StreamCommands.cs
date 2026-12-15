@@ -136,15 +136,15 @@ public static class StreamCommands
 
     private static StreamConsumer GetOrCreateConsumer(CommandContext ctx, ConsumerGroup g, ReadOnlyMemory<byte> key, ReadOnlyMemory<byte> name, out bool created)
     {
-        var bytes = name.ToArray();
-        if (g.Consumers.TryGetValue(bytes, out var c))
+        if (g.FindConsumer(name.Span) is { } c)
         {
             created = false;
             return c;
         }
 
+        var bytes = name.ToArray();
         c = new StreamConsumer(bytes, ctx.Now);
-        g.Consumers[bytes] = c;
+        g.AddConsumer(c);
         created = true;
         ctx.Dirty++;
         ctx.Propagate(XGroupName, CreateConsumerName, key, g.Name, bytes);
@@ -387,8 +387,15 @@ public static class StreamCommands
         }
 
         if (created) ctx.Db.Add(key.ToArray(), s);
+        // Entries usually repeat the previous entry's field names: share those arrays instead of copying them
+        // again (Redis' listpack nodes store a "master entry" for the same reason).
+        var prev = s.Log.Last?.Fields;
         var fields = new byte[nf][];
-        for (int i = 0; i < nf; i++) fields[i] = a[fieldPos + i].ToArray();
+        for (int i = 0; i < nf; i++)
+        {
+            var arg = a[fieldPos + i].Span;
+            fields[i] = i % 2 == 0 && prev is not null && i < prev.Length && arg.SequenceEqual(prev[i]) ? prev[i] : arg.ToArray();
+        }
         s.Log.Append(new StreamEntry(id, fields));
         s.LastId = id;
         s.EntriesAdded++;
@@ -1002,21 +1009,19 @@ public static class StreamCommands
         }
         else if (createConsumer)
         {
-            var name = a[4].ToArray();
-            if (g!.Consumers.ContainsKey(name))
+            if (g!.FindConsumer(a[4].Span) is not null)
             {
                 ctx.Writer.WriteInteger(0);
                 return;
             }
 
-            g.Consumers[name] = new StreamConsumer(name, ctx.Now);
+            g.AddConsumer(new StreamConsumer(a[4].ToArray(), ctx.Now));
             ctx.Dirty++;
             ctx.Writer.WriteInteger(1);
         }
         else
         {
-            var name = a[4].ToArray();
-            if (!g!.Consumers.Remove(name, out var c))
+            if (g!.RemoveConsumer(a[4].Span) is not { } c)
             {
                 ctx.Writer.WriteInteger(0);
                 return;
@@ -1125,7 +1130,7 @@ public static class StreamCommands
 
             WriteId(w, g.PendingOrder.Min);
             WriteId(w, g.PendingOrder.Max);
-            var owners = g.Consumers.Values.Where(c => c.Pending.Count > 0).ToList();
+            var owners = g.Consumers.Where(c => c.Pending.Count > 0).ToList();
             w.WriteArrayHeader(owners.Count);
             foreach (var c in owners)
             {
@@ -1140,7 +1145,7 @@ public static class StreamCommands
         IEnumerable<StreamId> source;
         if (consumerName is { } cn)
         {
-            if (!g.Consumers.TryGetValue(cn.ToArray(), out var c))
+            if (g.FindConsumer(cn.Span) is not { } c)
             {
                 w.WriteEmptyArray();
                 return;
@@ -1503,8 +1508,8 @@ public static class StreamCommands
                 return;
             }
 
-            w.WriteArrayHeader(g.Consumers.Count);
-            foreach (var c in g.Consumers.Values)
+            w.WriteArrayHeader(g.ConsumerCount);
+            foreach (var c in g.Consumers)
             {
                 w.WriteMapHeader(4);
                 w.WriteBulkString("name"u8);
@@ -1529,7 +1534,7 @@ public static class StreamCommands
                 w.WriteBulkString("name"u8);
                 w.WriteBulkString(g.Name);
                 w.WriteBulkString("consumers"u8);
-                w.WriteInteger(g.Consumers.Count);
+                w.WriteInteger(g.ConsumerCount);
                 w.WriteBulkString("pending"u8);
                 w.WriteInteger(g.PendingOrder.Count);
                 w.WriteBulkString("last-delivered-id"u8);
@@ -1608,8 +1613,8 @@ public static class StreamCommands
             }
 
             w.WriteBulkString("consumers"u8);
-            w.WriteArrayHeader(g.Consumers.Count);
-            foreach (var c in g.Consumers.Values)
+            w.WriteArrayHeader(g.ConsumerCount);
+            foreach (var c in g.Consumers)
             {
                 w.WriteMapHeader(5);
                 w.WriteBulkString("name"u8);
