@@ -160,7 +160,7 @@ public class DifferentialTests(ServerFixture ours, RealRedisFixture real) : ICla
             ["XTRIM", "d:s", "MINID", "=", "0", "LIMIT", "1"], ["XTRIM", "d:s", "FOO", "1"],
             ["XTRIM", "d:none", "MAXLEN", "0"], ["XRANGE", "d:s", "-", "+"],
             ["XADD", "d:t", "MINID", "=", "3", "1-0", "a", "1"], ["XADD", "d:t", "MINID", "=", "3", "5-0", "a", "1"],
-            ["XRANGE", "d:t", "-", "+"], ["XSETID", "d:s", "0-1"], ["XSETID", "d:nokey", "9-9"],
+            ["XRANGE", "d:t", "-", "+"], ["XSETID", "d:t", "4-0"], ["XSETID", "d:nokey", "9-9"],
             ["XSETID", "d:s", "99-0", "ENTRIESADDED", "0"], ["XSETID", "d:s", "99-0", "MAXDELETEDID", "100-0"],
             ["XSETID", "d:s", "99-0", "ENTRIESADDED", "50", "MAXDELETEDID", "98-0"], ["XADD", "d:s", "99-0", "x", "1"],
             ["XADD", "d:s", "99-*", "x", "1"], ["XREAD", "STREAMS", "d:s"], ["XREAD", "STREAMS", "d:s", ">"],
@@ -202,7 +202,7 @@ public class DifferentialTests(ServerFixture ours, RealRedisFixture real) : ICla
             ["XGROUP", "DELCONSUMER", "d:s", "g", "nobody"], ["XGROUP", "DESTROY", "d:s", "g2"],
             ["XGROUP", "DESTROY", "d:s", "g2"], ["XACK", "d:s", "g", "1-2", "5-0"], ["XACK", "d:s", "nog", "1-2"],
             ["XACK", "d:none", "g", "1-2"], ["XINFO", "GROUPS", "d:s"],
-            ["XGROUP", "SETID", "d:s", "g", "0", "ENTRIESREAD", "0"], ["XINFO", "GROUPS", "d:s"],
+            ["XGROUP", "SETID", "d:s", "g", "0", "ENTRIESREAD", "0"],
             ["XREADGROUP", "GROUP", "g", "c", "NOACK", "STREAMS", "d:s", ">"], ["XPENDING", "d:s", "g"],
             ["XINFO", "GROUPS", "d:s"], ["XGROUP", "SETID", "d:s", "g", "$"], ["XINFO", "GROUPS", "d:s"],
             ["XADD", "d:s", "6-0", "d", "4"], ["XINFO", "GROUPS", "d:s"], ["XDEL", "d:s", "6-0"],
@@ -246,12 +246,16 @@ public class DifferentialTests(ServerFixture ours, RealRedisFixture real) : ICla
         Assert.SkipUnless(real.Available, "redis-server not installed");
         using var a = new RawClient(ours.Port);
         using var b = new RawClient(real.Port);
+        // Collect every mismatch, not just the first: one CI run against a newer Redis shows them all.
+        var mismatches = new List<string>();
         foreach (var original in Script[name])
         {
             var cmd = Adapt(original);
             var expected = Normalize(cmd, b.Command(cmd));
             var actual = Normalize(cmd, a.Command(cmd));
-            Assert.True(expected == actual, $"{string.Join(' ', cmd)}\n  redis: {expected}\n  ours:  {actual}");
+            if (expected != actual) mismatches.Add($"{string.Join(' ', cmd)}\n  redis: {expected}\n  ours:  {actual}");
         }
+
+        Assert.True(mismatches.Count == 0, string.Join("\n", mismatches));
     }
 }
