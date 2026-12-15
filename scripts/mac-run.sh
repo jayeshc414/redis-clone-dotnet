@@ -26,10 +26,10 @@ LOGS=$(mktemp -d)
 PERSIST=()
 if [ -n "${DATA:-}" ]; then mkdir -p "$DATA"; PERSIST=(--appendonly yes --dir "$DATA"); fi
 pids=()
-cleanup() { kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; echo "Stopped. Logs were in $LOGS"; }
+cleanup() { kill ${pids[@]+"${pids[@]}"} 2>/dev/null || true; wait 2>/dev/null || true; echo "Stopped. Logs were in $LOGS"; }
 trap cleanup EXIT INT TERM
 
-dotnet run -c Release --no-build --project src/RedisClone.Server -- --port 6379 --bind 127.0.0.1 "${PERSIST[@]}" > "$LOGS/server.log" 2>&1 &
+dotnet run -c Release --no-build --project src/RedisClone.Server -- --port 6379 --bind 127.0.0.1 ${PERSIST[@]+"${PERSIST[@]}"} > "$LOGS/server.log" 2>&1 &
 pids+=($!)
 until redis-cli -p 6379 ping >/dev/null 2>&1; do sleep 0.2; done
 dotnet run -c Release --no-build --project src/RedisClone.Server -- --port 6380 --bind 127.0.0.1 --replicaof 127.0.0.1 6379 > "$LOGS/replica.log" 2>&1 &
