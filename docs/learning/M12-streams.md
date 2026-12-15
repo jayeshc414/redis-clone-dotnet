@@ -97,6 +97,12 @@ where possible:
 * if the cursor equals the last ID, it equals `entries-added`;
 * if it is before the first entry and nothing was deleted, it is `entries-added − length`.
 
+Redis 8 adds one more rule, which this server follows: a group whose cursor is before the
+stream's first entry doesn't trust its counter either. Entries in between may have been deleted
+without the counter knowing, so it is re-estimated. Redis 7.0 trusted it. This was found when CI
+moved to Redis 8.0.5 and the differential test disagreed. Probes whose answer depends on the version
+were moved into an integration test that pins Redis 8's values.
+
 When it can't be known, `XINFO` reports `lag` as nil. `RangeHasTombstones` and `EstimateEntriesRead`
 in `RedisStream` port this logic. The tests compare their output with real Redis.
 

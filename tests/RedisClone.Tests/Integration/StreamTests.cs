@@ -201,6 +201,24 @@ public class StreamTests(ServerFixture fx) : IClassFixture<ServerFixture>
     }
 
     [Fact]
+    public void A_group_behind_the_first_entry_re_estimates_its_counter_like_redis_8()
+    {
+        // Redis 8 (unlike 7.0) does not trust entries-read while the group is before the first entry:
+        // entries there may have been deleted. Values taken from redis-server 8.0.5.
+        var p = P();
+        using var c = Client();
+        c.Command("XADD", p + "s", "1-1", "a", "1");
+        c.Command("XADD", p + "s", "1-2", "b", "2");
+        c.Command("XADD", p + "s", "5-0", "c", "3");
+        Ok(c.Command("XGROUP", "CREATE", p + "s", "g", "0"));
+        c.Command("XDEL", p + "s", "1-1");
+        Ok(c.Command("XGROUP", "SETID", p + "s", "g", "0", "ENTRIESREAD", "0"));
+        Assert.Equal(["entries-read", "0", "lag", "2"], Array(c.Command("XINFO", "GROUPS", p + "s").Items![0])[8..]);
+        c.Command("XREADGROUP", "GROUP", "g", "c", "NOACK", "STREAMS", p + "s", ">");
+        Assert.Equal(["entries-read", "3", "lag", "0"], Array(c.Command("XINFO", "GROUPS", p + "s").Items![0])[8..]);
+    }
+
+    [Fact]
     public void Streams_work_with_generic_key_commands()
     {
         var p = P();

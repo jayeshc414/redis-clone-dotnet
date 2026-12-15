@@ -795,7 +795,7 @@ public static class StreamCommands
         {
             if (e.Id > g.LastDelivered)
             {
-                if (g.EntriesRead != ConsumerGroup.InvalidEntriesRead && !s.RangeHasTombstones(e.Id, StreamId.Max)) g.EntriesRead++;
+                if (s.CounterIsExact(g, e.Id)) g.EntriesRead++;
                 else if (s.EntriesAdded > 0) g.EntriesRead = s.EstimateEntriesRead(e.Id);
                 g.LastDelivered = e.Id;
             }

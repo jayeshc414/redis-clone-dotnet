@@ -447,11 +447,20 @@ public sealed class RedisStream : RedisObject
         return ConsumerGroup.InvalidEntriesRead;
     }
 
+    /// <summary>
+    /// Whether a group's entries-read counter can be trusted from its position on: it is valid, no XDEL'd
+    /// entry can lie ahead of it, and (Redis 8) the group is not behind the first entry, where entries may
+    /// have been deleted or trimmed without the counter knowing.
+    /// </summary>
+    public bool CounterIsExact(ConsumerGroup g, StreamId from) =>
+        g.EntriesRead != ConsumerGroup.InvalidEntriesRead && !RangeHasTombstones(from, StreamId.Max)
+        && (Length == 0 || g.LastDelivered >= FirstId);
+
     /// <summary>XINFO's lag of a group, or null when it cannot be known.</summary>
     public long? Lag(ConsumerGroup g)
     {
         if (EntriesAdded == 0) return 0;
-        if (g.EntriesRead != ConsumerGroup.InvalidEntriesRead && !RangeHasTombstones(g.LastDelivered, StreamId.Max)) return EntriesAdded - g.EntriesRead;
+        if (CounterIsExact(g, g.LastDelivered)) return EntriesAdded - g.EntriesRead;
         long read = EstimateEntriesRead(g.LastDelivered);
         return read == ConsumerGroup.InvalidEntriesRead ? null : EntriesAdded - read;
     }

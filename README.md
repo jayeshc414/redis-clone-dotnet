@@ -156,7 +156,7 @@ The milestone plan is in [docs/PLAN.md](docs/PLAN.md).
 dotnet test -c Release          # needs redis-server and redis-cli on PATH for the compatibility suites
 ```
 
-559 tests. Coverage (Microsoft.Testing.Platform code coverage, measured at M10): 90.5% of lines and 82.9% of branches for
+560 tests. Coverage (Microsoft.Testing.Platform code coverage, measured at M10): 90.5% of lines and 82.9% of branches for
 the server, 95.4% of lines and 85.3% of branches for the dashboard.
 
 * **Unit tests**: parser at every byte boundary, skip list invariants, keyspace rehash and SCAN
