@@ -49,6 +49,7 @@ public sealed class CommandTable
         SetCommands.Register(t);
         SortedSetCommands.Register(t);
         BlockingCommands.Register(t);
+        StreamCommands.Register(t);
         PubSubCommands.Register(t);
         TransactionCommands.Register(t);
         PersistenceCommands.Register(t);

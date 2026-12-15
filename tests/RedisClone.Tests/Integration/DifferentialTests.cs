@@ -66,6 +66,8 @@ public class DifferentialTests(ServerFixture ours, RealRedisFixture real) : ICla
         "transactions",
         "pubsub",
         "blocking",
+        "streams",
+        "stream-groups",
     };
 
     private static readonly Dictionary<string, string[][]> Script = new()
@@ -139,12 +141,100 @@ public class DifferentialTests(ServerFixture ours, RealRedisFixture real) : ICla
             ["ZMPOP", "1", "d:bz", "SIDEWAYS"], ["BZMPOP", "x", "1", "d:bz", "MIN"], ["BLMOVE", "d:bl", "d:bd", "UP", "LEFT", "0"],
             ["DEL", "d:bl", "d:bd", "d:bs"],
         ],
+        ["streams"] =
+        [
+            ["DEL", "d:s", "d:t", "d:none", "d:nokey", "d:nokey2", "d:str"], ["XADD", "d:s", "1-1", "a", "1"], ["XADD", "d:s", "1-1", "a", "1"], ["XADD", "d:s", "0-0", "a", "1"],
+            ["XADD", "d:s", "abc", "a", "1"], ["XADD", "d:s", "1-*", "b", "2"], ["XADD", "d:s", "5", "c", "3"],
+            ["XADD", "d:s", "MAXLEN", "-1", "*", "a", "1"], ["XADD", "d:s", "LIMIT", "5", "*", "a", "1"],
+            ["XADD", "d:s", "MAXLEN", "5", "LIMIT", "5", "*", "a", "1"], ["XADD", "d:s", "*", "a"],
+            ["XADD", "d:none", "NOMKSTREAM", "*", "a", "1"], ["XADD", "d:s", "6-0", "d", "4", "e", "5"],
+            ["XADD", "d:s", "MAXLEN", "=", "4", "7-0", "f", "6"], ["XLEN", "d:s"], ["XLEN", "d:none"],
+            ["XRANGE", "d:s", "-", "+"], ["XRANGE", "d:s", "-", "+", "COUNT", "0"],
+            ["XRANGE", "d:s", "-", "+", "COUNT", "2"], ["XRANGE", "d:s", "(1-2", "+"], ["XRANGE", "d:s", "-", "(6-0"],
+            ["XRANGE", "d:s", "5", "6"], ["XRANGE", "d:s", "(-", "+"],
+            ["XRANGE", "d:s", "(18446744073709551615-18446744073709551615", "+"], ["XRANGE", "d:s", "-", "(0-0"],
+            ["XRANGE", "d:s", "-", "+", "COUNT"], ["XRANGE", "d:none", "-", "+"],
+            ["XREVRANGE", "d:s", "+", "-", "COUNT", "2"], ["XREVRANGE", "d:s", "6", "5"],
+            ["XREVRANGE", "d:s", "(7-0", "-"], ["XDEL", "d:s", "5-0", "99-0", "abc"], ["XDEL", "d:s", "5-0", "99-0"],
+            ["XDEL", "d:none", "1-1"], ["XTRIM", "d:s", "MAXLEN", "1"], ["XTRIM", "d:s", "MAXLEN"],
+            ["XTRIM", "d:s", "MINID", "=", "0", "LIMIT", "1"], ["XTRIM", "d:s", "FOO", "1"],
+            ["XTRIM", "d:none", "MAXLEN", "0"], ["XRANGE", "d:s", "-", "+"],
+            ["XADD", "d:t", "MINID", "=", "3", "1-0", "a", "1"], ["XADD", "d:t", "MINID", "=", "3", "5-0", "a", "1"],
+            ["XRANGE", "d:t", "-", "+"], ["XSETID", "d:s", "0-1"], ["XSETID", "d:nokey", "9-9"],
+            ["XSETID", "d:s", "99-0", "ENTRIESADDED", "0"], ["XSETID", "d:s", "99-0", "MAXDELETEDID", "100-0"],
+            ["XSETID", "d:s", "99-0", "ENTRIESADDED", "50", "MAXDELETEDID", "98-0"], ["XADD", "d:s", "99-0", "x", "1"],
+            ["XADD", "d:s", "99-*", "x", "1"], ["XREAD", "STREAMS", "d:s"], ["XREAD", "STREAMS", "d:s", ">"],
+            ["XREAD", "COUNT", "-1", "STREAMS", "d:s", "0"], ["XREAD", "BLOCK", "-1", "STREAMS", "d:s", "0"],
+            ["XREAD", "BLOCK", "abc", "STREAMS", "d:s", "0"], ["XREAD", "STREAMS", "d:s", "0", "extra"],
+            ["XREAD", "COUNT", "1", "STREAMS", "d:s", "d:t", "0", "0"], ["XREAD", "STREAMS", "d:s", "$"],
+            ["XREAD", "STREAMS", "d:none", "0"], ["XREAD", "GROUP", "g", "c", "STREAMS", "d:s", "0"],
+            ["SET", "d:str", "x"], ["XADD", "d:str", "*", "a", "1"], ["XREAD", "STREAMS", "d:str", "0"],
+            ["XRANGE", "d:str", "-", "+"],
+        ],
+        ["stream-groups"] =
+        [
+            // Idle times in XPENDING replies are masked (see Normalize); XINFO STREAM reports radix-tree
+            // sizes that depend on the implementation, so only its error path is compared.
+            ["DEL", "d:s", "d:t", "d:none", "d:nokey", "d:nokey2", "d:str"], ["XADD", "d:s", "1-1", "a", "1"], ["XADD", "d:s", "1-2", "b", "2"], ["XADD", "d:s", "5-0", "c", "3"],
+            ["XGROUP", "CREATE", "d:s", "g", "0"], ["XGROUP", "CREATE", "d:s", "g", "0"],
+            ["XGROUP", "CREATE", "d:nokey", "g", "0"], ["XGROUP", "CREATE", "d:nokey", "g", "$", "MKSTREAM"],
+            ["XLEN", "d:nokey"], ["XGROUP", "SETID", "d:s", "nog", "0"],
+            ["XREADGROUP", "GROUP", "nog", "c", "STREAMS", "d:s", ">"],
+            ["XREADGROUP", "GROUP", "g", "c", "STREAMS", "d:s", "$"], ["XGROUP", "FOO"],
+            ["XGROUP", "CREATE", "d:s", "g2", "0", "ENTRIESREAD", "-5"],
+            ["XGROUP", "CREATE", "d:s", "g2", "$", "ENTRIESREAD", "3"], ["XGROUP", "CREATE", "d:s", "g3", "0", "BAD"],
+            ["XPENDING", "d:s", "nog"], ["XPENDING", "d:s", "g"], ["XACK", "d:s", "g", "abc"],
+            ["XCLAIM", "d:s", "g", "c", "0", "abc"], ["XAUTOCLAIM", "d:s", "g", "c", "0", "0", "COUNT", "0"],
+            ["XINFO", "FOO"], ["XINFO", "STREAM", "d:nokey2"], ["XREADGROUP", "GROUP", "g", "c", "STREAMS", "d:s", "0"],
+            ["XREADGROUP", "GROUP", "g", "c", "COUNT", "1", "STREAMS", "d:s", ">"],
+            ["XREADGROUP", "GROUP", "g", "c", "STREAMS", "d:s", "0"],
+            ["XREADGROUP", "GROUP", "g", "c", "STREAMS", "d:s", ">"],
+            ["XREADGROUP", "GROUP", "g", "c", "STREAMS", "d:s", ">"], ["XPENDING", "d:s", "g"],
+            ["XPENDING", "d:s", "g", "-", "+", "-5"], ["XPENDING", "d:s", "g", "-", "+", "0"],
+            ["XPENDING", "d:s", "g", "-", "+"], ["XPENDING", "d:s", "g", "IDLE", "10", "-", "+", "1"],
+            ["XDEL", "d:s", "1-1"], ["XREADGROUP", "GROUP", "g", "c", "STREAMS", "d:s", "0"],
+            ["XREADGROUP", "GROUP", "g", "c", "COUNT", "1", "STREAMS", "d:s", "1-1"],
+            ["XAUTOCLAIM", "d:s", "g", "c2", "0", "0", "COUNT", "1", "JUSTID"],
+            ["XAUTOCLAIM", "d:s", "g", "c2", "0", "0"], ["XCLAIM", "d:s", "g", "c3", "0", "5-0", "JUSTID"],
+            ["XCLAIM", "d:s", "g", "c3", "0", "1-1", "1-2", "FORCE"], ["XCLAIM", "d:s", "g", "c3", "0", "1-2", "FOO"],
+            ["XPENDING", "d:s", "g"], ["XGROUP", "CREATECONSUMER", "d:s", "g", "c"],
+            ["XGROUP", "CREATECONSUMER", "d:s", "g", "new"], ["XGROUP", "DELCONSUMER", "d:s", "g", "c3"],
+            ["XGROUP", "DELCONSUMER", "d:s", "g", "nobody"], ["XGROUP", "DESTROY", "d:s", "g2"],
+            ["XGROUP", "DESTROY", "d:s", "g2"], ["XACK", "d:s", "g", "1-2", "5-0"], ["XACK", "d:s", "nog", "1-2"],
+            ["XACK", "d:none", "g", "1-2"], ["XINFO", "GROUPS", "d:s"],
+            ["XGROUP", "SETID", "d:s", "g", "0", "ENTRIESREAD", "0"], ["XINFO", "GROUPS", "d:s"],
+            ["XREADGROUP", "GROUP", "g", "c", "NOACK", "STREAMS", "d:s", ">"], ["XPENDING", "d:s", "g"],
+            ["XINFO", "GROUPS", "d:s"], ["XGROUP", "SETID", "d:s", "g", "$"], ["XINFO", "GROUPS", "d:s"],
+            ["XADD", "d:s", "6-0", "d", "4"], ["XINFO", "GROUPS", "d:s"], ["XDEL", "d:s", "6-0"],
+            ["XINFO", "GROUPS", "d:s"], ["XADD", "d:s", "7-0", "e", "5"], ["XINFO", "GROUPS", "d:s"],
+            ["XREADGROUP", "GROUP", "g", "c", "STREAMS", "d:s", ">"], ["XINFO", "GROUPS", "d:s"],
+            ["XINFO", "STREAM", "d:nokey"], ["XREADGROUP", "GROUP", "g", "c", "STREAMS", "d:s"],
+            ["XREADGROUP", "STREAMS", "d:s", ">"], ["XREADGROUP", "GROUP", "g", "c", "FOO", "STREAMS", "d:s", ">"],
+            ["XGROUP", "CREATE", "d:s", "g4", "0"],
+            ["XREADGROUP", "GROUP", "g4", "c", "COUNT", "2", "STREAMS", "d:s", ">"], ["XINFO", "GROUPS", "d:s"],
+            ["XAUTOCLAIM", "d:s", "g4", "c2", "0", "(1-2"], ["XAUTOCLAIM", "d:s", "g4", "c2", "0", "-", "COUNT", "1"],
+            ["XAUTOCLAIM", "d:s", "g4", "c2", "0", "-", "FOO"], ["XAUTOCLAIM", "d:s", "g4", "c2", "x", "-"],
+            ["XCLAIM", "d:s", "g4", "c", "x", "1-2"], ["XCLAIM", "d:s", "g4", "c", "0", "1-2", "IDLE", "x"],
+            ["XCLAIM", "d:s", "g4", "c", "0", "1-2", "RETRYCOUNT", "7", "JUSTID"],
+            ["XPENDING", "d:s", "g4", "-", "+", "10", "c"],
+        ],
         ["pubsub"] =
         [
             ["PUBLISH", "d:none", "x"], ["PUBSUB", "NUMSUB", "d:none"], ["PUBSUB", "CHANNELS", "d:none*"], ["UNSUBSCRIBE"],
             ["PUNSUBSCRIBE"], ["PUBSUB", "NOPE"],
         ],
     };
+
+    /// <summary>Masks values that depend on timing: the idle column of extended XPENDING replies.</summary>
+    private static string Normalize(string[] cmd, RespValue v)
+    {
+        if (cmd[0] == "XPENDING" && cmd.Length > 3 && v.Items is { } rows)
+        {
+            return "[" + string.Join(", ", rows.Select(r => r.Items is { Length: 4 } f ? $"[{f[0]}, {f[1]}, idle, {f[3]}]" : r.ToString())) + "]";
+        }
+
+        return v.ToString();
+    }
 
     /// <summary>Lets the sharded variant co-locate the script's keys with a hash tag.</summary>
     protected virtual string[] Adapt(string[] cmd) => cmd;
@@ -159,8 +249,8 @@ public class DifferentialTests(ServerFixture ours, RealRedisFixture real) : ICla
         foreach (var original in Script[name])
         {
             var cmd = Adapt(original);
-            var expected = b.Command(cmd).ToString();
-            var actual = a.Command(cmd).ToString();
+            var expected = Normalize(cmd, b.Command(cmd));
+            var actual = Normalize(cmd, a.Command(cmd));
             Assert.True(expected == actual, $"{string.Join(' ', cmd)}\n  redis: {expected}\n  ours:  {actual}");
         }
     }
